@@ -19,3 +19,8 @@
    read-only unless it holds active focus, so an idle field never triggers
    the automatic clipboard retrieval that writable Qt text inputs perform on
    Wayland (unbounded data-offer reads can otherwise stall the shell).
+7. **Update pin**: every update confirmation carries the exact commit its row
+   showed (`id:sha` from the published snapshot). The bar re-resolves the id
+   against the live poll and refuses the row when that candidate moved while
+   the confirmation was open, so the worker is never handed a commit the user
+   did not confirm (verified updates fast-forward to exactly that sha).
