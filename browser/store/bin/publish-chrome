@@ -91,18 +91,30 @@ if [[ "$FORCE" -ne 1 && -f "$STATE_FILE" && "$(cat "$STATE_FILE")" == "$VERSION"
   exit 0
 fi
 
-# Access token from the refresh token (credentials stay in the request
-# body, never argv: same leak rule as browser/store/bin/sign).
-TOKEN_RESP="$(curl -sS --max-time 30 https://oauth2.googleapis.com/token \
-  --data-urlencode "client_id=$GOOGLE_CWS_CLIENT_ID" \
-  --data-urlencode "client_secret=$GOOGLE_CWS_CLIENT_SECRET" \
-  --data-urlencode "refresh_token=$GOOGLE_CWS_REFRESH_TOKEN" \
-  --data-urlencode "grant_type=refresh_token")"
+# Access token from the refresh token (credentials stay out of argv:
+# /proc/<pid>/cmdline is world-readable, so any local process could read a
+# secret mid-run. They ride to curl as a stdin config instead - same leak
+# rule as browser/store/bin/sign).
+TOKEN_RESP="$(curl -sS --max-time 30 -K - https://oauth2.googleapis.com/token <<EOF
+data-urlencode = "client_id=$GOOGLE_CWS_CLIENT_ID"
+data-urlencode = "client_secret=$GOOGLE_CWS_CLIENT_SECRET"
+data-urlencode = "refresh_token=$GOOGLE_CWS_REFRESH_TOKEN"
+data-urlencode = "grant_type=refresh_token"
+EOF
+)"
 ACCESS_TOKEN="$(printf '%s' "$TOKEN_RESP" | jq -r '.access_token // empty')"
 [[ -n "$ACCESS_TOKEN" ]] || {
   echo "Google token refresh failed: $(printf '%s' "$TOKEN_RESP" | jq -r '.error_description // .error // "unknown error"')" >&2
   echo "Common causes: refresh token revoked (redo step 4), consent screen lost 'test user' status, or client secret changed." >&2
   exit 1
+}
+
+# Every authenticated call carries the bearer token as a stdin config, for
+# the same reason the token request above does: argv is world-readable.
+# shortcut: config quoting assumes Google's token charset (no quotes or
+# backslashes); if that ever changes, switch to a 600-mode temp config.
+auth_curl() {
+  curl -K - "$@" <<<"header = \"Authorization: Bearer $ACCESS_TOKEN\""
 }
 
 API="https://chromewebstore.googleapis.com/v2/publishers/$GOOGLE_CWS_PUBLISHER_ID/items/$ITEM_ID"
@@ -113,8 +125,7 @@ UPLOAD_API="https://chromewebstore.googleapis.com/upload/v2/publishers/$GOOGLE_C
 
 echo "Uploading $(basename -- "$ZIP") ($VERSION) to item $ITEM_ID ..."
 
-UPLOAD_OUT="$(curl -sS --max-time 300 -w '\n%{http_code}' \
-  -H "Authorization: Bearer $ACCESS_TOKEN" \
+UPLOAD_OUT="$(auth_curl -sS --max-time 300 -w '\n%{http_code}' \
   -X POST -T "$ZIP" "$UPLOAD_API:upload")"
 UPLOAD_BODY="${UPLOAD_OUT%$'\n'*}"
 UPLOAD_HTTP="${UPLOAD_OUT##*$'\n'}"
@@ -132,7 +143,7 @@ UP_STATE="$(printf '%s' "$UPLOAD_BODY" | jq -r '.uploadState // empty')"
 if [[ "$UP_STATE" == *"IN_PROGRESS"* ]]; then
   for _ in $(seq 1 40); do
     sleep 3
-    STATUS="$(curl -sS --max-time 30 -H "Authorization: Bearer $ACCESS_TOKEN" "$API:fetchStatus")"
+    STATUS="$(auth_curl -sS --max-time 30 "$API:fetchStatus")"
     UP_STATE="$(printf '%s' "$STATUS" | jq -r '.lastAsyncUploadState // empty')"
     [[ "$UP_STATE" == *"IN_PROGRESS"* ]] || break
   done
@@ -144,8 +155,7 @@ fi
 echo "Upload complete (crxVersion $(printf '%s' "$UPLOAD_BODY" | jq -r --arg v "$VERSION" '.crxVersion // $v'))."
 
 echo "Submitting $VERSION for review ..."
-PUBLISH_OUT="$(curl -sS --max-time 60 -w '\n%{http_code}' \
-  -H "Authorization: Bearer $ACCESS_TOKEN" \
+PUBLISH_OUT="$(auth_curl -sS --max-time 60 -w '\n%{http_code}' \
   -X POST "$API:publish")"
 PUBLISH_BODY="${PUBLISH_OUT%$'\n'*}"
 PUBLISH_HTTP="${PUBLISH_OUT##*$'\n'}"
