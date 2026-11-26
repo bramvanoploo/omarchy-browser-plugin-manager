@@ -53,6 +53,17 @@
 .pi-source-button { display: inline-flex; align-items: center; }
 .source-button .pi-icon { margin-right: 6px; }
 .source-button.active .pi-icon { background: var(--accent-contrast, #1d1d21); }
+/* While the Installed view assembles, hide the list: no half-filtered cards
+ * flash past, and the browser skips layout for the thousands of browse-all
+ * cards it builds behind the scenes. The button's puzzle icon swaps to a
+ * spinner for the duration. */
+.pi-installed-loading #plugin-grid, .pi-installed-loading #split-grid,
+.pi-installed-loading #catalog-pagination { display: none !important; }
+.pi-spinner { display: none; flex: none; width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; }
+button[data-pi-loading] .pi-icon-install { display: none; }
+button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 0.8s linear infinite; }
+@keyframes pi-spin { to { transform: rotate(360deg); } }
 `;
 
 
@@ -302,18 +313,25 @@
       for (const card of document.querySelectorAll("article[data-card-plugin]")) {
         if (card.querySelector("button.card-install[data-copy-command]")) continue;
         if (card.dataset.piPassiveRibbon === "1") continue;
+        const pluginId = card.dataset.cardPlugin;
+        const plugin = pluginId ? pluginsById.get(pluginId) : null;
+        // The Installed view hides not-installed cards anyway: skipping the
+        // whole decoration pipeline is what keeps the full browse-all render
+        // (thousands of cards) cheap. Without piSeen/piPassiveRibbon marks the
+        // cards are decorated normally once the filter is switched off again.
+        if (installedFilter && !pluginIsInstalled(plugin, pluginId)) continue;
         card.dataset.piPassiveRibbon = "1";
         card.dataset.piSeen = "1";
-        const pluginId = card.dataset.cardPlugin;
-        await passiveCardControl(card, pluginId ? pluginsById.get(pluginId) : null);
+        await passiveCardControl(card, plugin);
       }
 
       const targets = document.querySelectorAll(
         "button.card-install[data-copy-command]:not([data-pi-seen])"
       );
       for (const copy of targets) {
-        copy.dataset.piSeen = "1";
         const plugin = pluginsById.get(copy.dataset.pluginId);
+        if (installedFilter && !pluginIsInstalled(plugin, copy.dataset.pluginId)) continue;
+        copy.dataset.piSeen = "1";
         if (!installable(plugin)) {
           // Not installable from the extension (built-in, no host install
           // command, failed upstream check, ...): no button, but the card
@@ -434,22 +452,24 @@
   // Appended as the last button in the marketplace's source list
   // (#source-filters, right of "Built-in"), sized and styled like the
   // site's own source buttons, with the install button's puzzle icon.
-  // While active, every card not installed on this machine is hidden, and
-  // the site's own "show all" mode is switched on by clicking its browse-all
-  // button (its dock button clicked to hand control back) so installed
-  // plugins from every page show at once. The URL's source parameter is
-  // set to "installed" so the button behaves like the site's source
-  // buttons: shared/reloaded/back-navigated URLs reopen the view, and the
-  // site writing its own source parameter (clicking Community/Built-in,
-  // Reset, searching) leaves it. The scan re-reads the URL after every
-  // render, which is how popstate navigation flows through as well.
-  // Built-in plugins count as installed - they ship with Omarchy and can
-  // only be disabled, never uninstalled - and keep the site's own card
-  // treatment: the extension never puts an uninstall button on them.
+  // While active, the grid shows ONE combined list of the community and
+  // built-in plugins installed on this machine: every other card is hidden,
+  // the site's "show all" mode is switched on, and the other source's
+  // installed cards are harvested as clones (the site's grid only ever
+  // renders one source). Assembly happens behind a spinner on the button
+  // with the list hidden, so nothing half-finished flashes past. The URL's
+  // source parameter is set to "installed" so the button behaves like the
+  // site's source buttons: shared/reloaded/back-navigated URLs reopen the
+  // view, and the site writing its own source parameter (clicking
+  // Community/Built-in, Reset, searching) leaves it. The scan re-reads the
+  // URL after every render, which is how popstate navigation flows through
+  // as well. Built-in plugins count as installed - they ship with Omarchy
+  // and can only be disabled, never uninstalled - and keep the site's own
+  // card treatment: the extension never puts an uninstall button on them.
   let installedFilter = false;
   let installedSub = "all"; // subfilter while installed: all | enabled | disabled
   let showAllByFilter = false;
-  let lastSource = "community"; // site source view to return to / count against
+  let lastSource = "community"; // site source view the URL restores on exit
 
   // Synchronous twin of isInstalled() for grid-wide filtering and counts.
   // shortcut: on hosts without the batch status snapshot, the legacy
@@ -479,13 +499,11 @@
     return (active && active.dataset.source) || lastSource;
   }
 
-  // Installed cards grouped by the active source list, like the site's
-  // own per-source counts.
+  // One combined list: the Installed view shows community AND built-in
+  // plugins installed on this machine together, so counts group by nothing.
   function installedCounts() {
-    const source = currentSource();
     const counts = { all: 0, enabled: 0, disabled: 0 };
     for (const plugin of pluginsById.values()) {
-      if ((plugin.sourceType || "community") !== source) continue;
       if (!pluginIsInstalled(plugin, plugin.id)) continue;
       counts.all += 1;
       const enabled = pluginEnabled(plugin.id);
@@ -498,15 +516,35 @@
   function installedCardVisible(pluginId) {
     const plugin = pluginsById.get(pluginId);
     if (!plugin) return true; // unknown card: leave the site's own view alone
-    if ((plugin.sourceType || "community") !== currentSource()) return false;
     if (!pluginIsInstalled(plugin, pluginId)) return false;
     if (installedSub === "all") return true;
     const enabled = pluginEnabled(pluginId);
     return installedSub === "enabled" ? enabled === true : enabled === false;
   }
 
+  // The site's grid only ever renders ONE source at a time, so the combined
+  // Installed list is assembled by cloning the other source's installed
+  // cards (see harvestOtherSource) and re-appending them after every site
+  // grid render. filterBusy guards the assembly window against the URL
+  // churn the harvest itself causes.
+  let filterBusy = false;
+  let installedStash = null; // cloned cards of the source the site is not showing
+  const stashCache = new Map(); // source -> cloned cards (kept per session)
+
+  function isSplitView() {
+    return document.body.classList.contains("catalog-split-view");
+  }
+
   function applyInstalledFilter() {
-    if (!pluginsById) return;
+    if (!pluginsById || filterBusy) return;
+    const grid = document.getElementById("plugin-grid");
+    if (grid) {
+      if (installedFilter && !isSplitView() && installedStash) {
+        for (const card of installedStash) if (!grid.contains(card)) grid.append(card);
+      } else {
+        for (const card of grid.querySelectorAll("[data-pi-stash]")) card.remove();
+      }
+    }
     for (const card of document.querySelectorAll(
       "#plugin-grid article[data-card-plugin], #split-grid [data-split-plugin]"
     )) {
@@ -529,30 +567,110 @@
     }
   }
 
-  function setInstalledFilter(on) {
-    if (on === installedFilter) return;
+  const nextTick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  function setFilterLoading(on) {
+    if (document.body) document.body.classList.toggle("pi-installed-loading", on);
+    const button = document.querySelector("button[data-pi-installed-source]");
+    if (!button) return;
+    if (on) button.dataset.piLoading = "1";
+    else delete button.dataset.piLoading;
+  }
+
+  // Click the site's own browse-all control unless it is already on (a
+  // hidden toggle means every card of the current source is in the DOM).
+  function clickBrowseAll() {
+    const toggle = document.getElementById("catalog-view-toggle");
+    if (toggle && !toggle.hidden) {
+      showAllByFilter = true;
+      document.getElementById("catalog-view-button").click();
+    }
+  }
+
+  // The grid holds only the active source's cards, so pull the other
+  // source in: click the site's source button (renders that source), turn
+  // browse-all on (hidden behind the loading state, so the big render is
+  // cheap on layout), clone every installed card, and click back. Clones
+  // are cached per source for the session: re-activating skips the whole
+  // harvest. shortcut: host-side installs after the first harvest only join
+  // the combined list on reload (the scan still re-wires cached cards).
+  async function harvestOtherSource() {
+    const other = lastSource === "builtin" ? "community" : "builtin";
+    const cached = stashCache.get(other);
+    if (cached) {
+      installedStash = cached;
+      return;
+    }
+    const grid = document.getElementById("plugin-grid");
+    const otherButton = document.querySelector(`#source-filters button[data-source="${other}"]`);
+    if (!grid || !otherButton) {
+      installedStash = null;
+      return;
+    }
+    otherButton.click();
+    await nextTick();
+    clickBrowseAll();
+    await nextTick();
+    const stash = [];
+    for (const card of grid.querySelectorAll("article[data-card-plugin]")) {
+      const id = card.dataset.cardPlugin;
+      const plugin = pluginsById.get(id);
+      if (!plugin || !pluginIsInstalled(plugin, id)) continue;
+      const clone = card.cloneNode(true);
+      clone.dataset.piStash = "1";
+      // cloneNode drops listeners: strip dead controls (the site's heart,
+      // our previously mounted buttons) and the seen-markers, then let the
+      // next scan re-wire the clone exactly like a freshly rendered card.
+      clone.querySelectorAll("button[data-plugin-heart], button.pi-card-button")
+        .forEach((node) => node.remove());
+      for (const key of ["piSeen", "piPassiveRibbon"]) delete clone.dataset[key];
+      clone.querySelectorAll("[data-pi-seen]").forEach((node) => delete node.dataset.piSeen);
+      if (!clone.querySelector(".card-install")) {
+        // Cards whose only action was our removed button: give the passive
+        // path its hook back (it replaces this span with a real button).
+        const placeholder = document.createElement("span");
+        placeholder.className = "card-install unavailable";
+        (clone.querySelector(".plugin-card-actions") || clone).append(placeholder);
+      }
+      stash.push(clone);
+    }
+    const back = document.querySelector(`#source-filters button[data-source="${lastSource}"]`);
+    if (back) back.click();
+    await nextTick();
+    stashCache.set(other, stash);
+    installedStash = stash;
+  }
+
+  async function setInstalledFilter(on) {
+    if (on === installedFilter || filterBusy) return;
     if (on) lastSource = currentSource();
     else installedSub = "all";
     installedFilter = on;
-    const toggle = document.getElementById("catalog-view-toggle");
-    const dock = document.getElementById("catalog-view-dock");
     if (on) {
-      // A hidden toggle means browse-all is already on (or split view);
-      // every card is then already in the DOM.
-      if (toggle && !toggle.hidden) {
-        showAllByFilter = true;
-        document.getElementById("catalog-view-button").click();
+      filterBusy = true;
+      setFilterLoading(true);
+      syncInstalledUrl(); // the URL shows the intent while the list is being built
+      try {
+        if (!isSplitView()) await harvestOtherSource();
+        clickBrowseAll();
+        await nextTick();
+      } finally {
+        filterBusy = false;
       }
-    } else if (showAllByFilter) {
-      showAllByFilter = false;
-      if (dock && !dock.hidden) document.getElementById("catalog-view-dock-button").click();
+    } else {
+      installedStash = null;
+      if (showAllByFilter) {
+        showAllByFilter = false;
+        const dock = document.getElementById("catalog-view-dock");
+        if (dock && !dock.hidden) document.getElementById("catalog-view-dock-button").click();
+      }
     }
     syncInstalledUrl();
     applyInstalledFilter();
-    // Reflect immediately; waiting for the debounced scan would leave the
-    // button and subfilters stale for up to a debounce interval.
     ensureInstalledButton();
     ensureInstalledSubfilters();
+    setFilterLoading(false);
+    if (!on) scheduleScan(); // re-decorate the cards the Installed view skipped
   }
 
   // Reconcile with the site's URL after every render: opening a
@@ -560,6 +678,7 @@
   // and the site rewriting its own source parameter (source buttons,
   // Reset, search, ...) turns it off.
   function syncFilterFromUrl() {
+    if (filterBusy) return; // the harvest rewrites the URL itself; ignore its churn
     const source = new URLSearchParams(location.search).get("source");
     if (source && source !== "installed") {
       lastSource = source === "builtin" ? "builtin" : "community";
@@ -578,14 +697,18 @@
       button.type = "button";
       button.className = "source-button pi-source-button";
       button.dataset.piInstalledSource = "1";
-      // The install button's puzzle icon, then the label, then the count
-      // span the site's .source-button styles render as its badge.
+      // The install button's puzzle icon (swapping to a spinner while the
+      // view assembles), then the label, then the count span the site's
+      // .source-button styles render as its badge.
       const icon = document.createElement("span");
       icon.className = "pi-icon pi-icon-install";
       icon.setAttribute("aria-hidden", "true");
+      const spinner = document.createElement("span");
+      spinner.className = "pi-spinner";
+      spinner.setAttribute("aria-hidden", "true");
       const label = document.createElement("span");
       label.textContent = "Installed";
-      button.append(icon, label, document.createElement("span"));
+      button.append(icon, spinner, label, document.createElement("span"));
       button.addEventListener("click", () => setInstalledFilter(!installedFilter));
       root.append(button); // after the site's Built-in button
     }

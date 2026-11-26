@@ -2,13 +2,19 @@
 # Regression test: the Installed source filter in catalog.js.
 #
 # Runs catalog.js in a node vm with a small DOM shim and checks that:
-#   - an "Installed" source button (install icon + label + count) is appended
-#     to #source-filters, right of the site's Built-in button;
-#   - clicking it activates the filter: site source buttons lose .active, the
-#     URL gets ?source=installed, browse-all is switched on, only installed
-#     cards stay visible, and All plugins/Enabled/Disabled subfilter buttons
-#     appear in the category bar with counts;
-#   - clicking it again restores the previous source in the URL;
+#   - an "Installed" source button (install icon + spinner + label + combined
+#     installed count across community AND built-in plugins) is appended to
+#     #source-filters, right of the site's Built-in button;
+#   - clicking it shows a spinner + hides the list while assembling, then
+#     builds ONE combined list: site source buttons lose .active, the URL
+#     gets ?source=installed, browse-all is switched on, not-installed cards
+#     hide, and the other source's installed cards are harvested into the
+#     grid as clones (the site only ever renders one source); the clones get
+#     their action buttons re-wired by the next scan;
+#   - All plugins/Enabled/Disabled subfilter buttons appear in the category
+#     bar with combined counts and filter the combined list;
+#   - clicking it again removes the harvested cards and restores the previous
+#     source in the URL;
 #   - a source click by the site itself (URL rewrite + re-rendered source
 #     buttons) turns the filter off, and a ?source=installed URL (reload or
 #     back/forward) turns it on;
@@ -75,6 +81,19 @@ class El {
     if (!this.parentNode) return null;
     const i = this.parentNode.children.indexOf(this);
     return i > 0 ? this.parentNode.children[i - 1] : null;
+  }
+  contains(el) { let n = el; while (n) { if (n === this) return true; n = n.parentNode; } return false; }
+  cloneNode() {
+    // Listeners are deliberately NOT copied, mirroring the real cloneNode.
+    const c = new El(this.tagName.toLowerCase());
+    c._classes = new Set(this._classes);
+    c.attrs = { ...this.attrs };
+    c.dataset = { ...this.dataset };
+    c.style = { ...this.style };
+    c.hidden = this.hidden;
+    c._text = this._text;
+    for (const child of this.children) c.appendChild(child.cloneNode());
+    return c;
   }
   insertBefore(el, ref) {
     const i = ref ? this.children.indexOf(ref) : this.children.length;
@@ -160,6 +179,7 @@ const matches = (el, sel) => parseSelector(sel).some((parts) => matchesPart(el, 
 const document = {
   documentElement: new El("html"),
   head: new El("head"),
+  body: new El("body"),
   readyState: "complete",
   createElement: (tag) => new El(tag),
   addEventListener: () => {},
@@ -185,8 +205,9 @@ const byId = new Map();
 const setRegistry = (sel, els) => registry.set(sel, els);
 
 class ResizeObserver { observe() {} unobserve() {} disconnect() {} }
+const observers = [];
 class MutationObserver {
-  constructor(cb) { this.cb = cb; }
+  constructor(cb) { this.cb = cb; observers.push(this); }
   observe() {} disconnect() {}
   trigger() { this.cb(); }
 }
@@ -343,6 +364,29 @@ const grid = new El("div");
 byId.set("plugin-grid", grid);
 Object.values(cards).forEach((card) => grid.appendChild(card));
 
+// Mimic the site's source switching: the grid re-renders with only that
+// source's cards (the real site never mixes sources) and rewrites the URL.
+const showCards = (list) => {
+  Object.values(cards).forEach((card) => card.remove());
+  list.forEach((card) => grid.appendChild(card));
+};
+communityBtn.addEventListener("click", () => {
+  communityBtn.classList.add("active");
+  communityBtn.setAttribute("aria-pressed", "true");
+  builtinBtn.classList.remove("active");
+  builtinBtn.setAttribute("aria-pressed", "false");
+  locationStub.search = "";
+  showCards([cards.a, cards.b, cards.c]);
+});
+builtinBtn.addEventListener("click", () => {
+  builtinBtn.classList.add("active");
+  builtinBtn.setAttribute("aria-pressed", "true");
+  communityBtn.classList.remove("active");
+  communityBtn.setAttribute("aria-pressed", "false");
+  locationStub.search = "?source=builtin";
+  showCards([cards.x]);
+});
+
 const source = fs.readFileSync(process.env.EXTENSION_CATALOG_JS, "utf8");
 const context = vm.createContext(sandbox);
 new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
@@ -368,21 +412,55 @@ new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
   // --- the Installed source button -----------------------------------------
   const installedBtn = sourceRoot.querySelector("button[data-pi-installed-source]");
   check("installed source button exists", installedBtn);
+  registry.set("button[data-pi-installed-source]", [installedBtn]);
   check("placed right of the Built-in button",
-    sourceRoot.children[sourceRoot.children.length - 2] === builtinBtn
-      && sourceRoot.children[sourceRoot.children.length - 1] === installedBtn);
+    sourceRoot.children[1] === builtinBtn && sourceRoot.children[2] === installedBtn);
   check("site source buttons kept intact",
     sourceRoot.children[0] === communityBtn && sourceRoot.children[1] === builtinBtn);
   check("matches site button style", installedBtn.classList.contains("source-button"));
   check("labelled Installed", installedBtn.textContent.includes("Installed"));
-  check("count shows installed plugins in current (community) source",
-    installedBtn.textContent.includes("2"));
-  check("icon comes before the label",
+  check("count is the combined installed total",
+    installedBtn.textContent.includes("3"));
+  check("icon first, spinner between icon and label",
     installedBtn.children[0]?.classList.contains("pi-icon-install")
-      && installedBtn.children[1].textContent.includes("Installed"));
+      && installedBtn.children[1].classList.contains("pi-spinner")
+      && installedBtn.children[2].textContent.includes("Installed"));
 
-  // --- activate by click ----------------------------------------------------
+  const hidden = (card) => card.classList.contains("pi-filter-hidden");
+  // The interval callback fires syncOnce without returning its promise, so
+  // pump it and drain microtasks with a macrotask tick.
+  const pump = async () => {
+    await intervals[0]();
+    await new Promise((r) => setTimeout(r, 0));
+  };
+  // Drain the async activation chain (harvest clicks + next ticks).
+  const settle = async () => {
+    for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  // The MutationObserver stub never fires on its own: trigger the debounced
+  // scan by hand and outwait its debounce.
+  const runScan = async () => {
+    observers.forEach((o) => o.trigger());
+    await new Promise((r) => setTimeout(r, 400));
+  };
+  const stashOf = (g) => g.children.filter((n) => n.dataset && n.dataset.piStash === "1");
+  const registeredClones = new Set();
+  const addClones = () => {
+    for (const node of stashOf(grid)) {
+      if (registeredClones.has(node)) continue;
+      registeredClones.add(node);
+      registry.get("article[data-card-plugin]").push(node);
+    }
+  };
+
+  // --- activate by click (from the community view) ----------------------------
   installedBtn.click();
+  check("spinner + hidden list while assembling",
+    installedBtn.dataset.piLoading === "1"
+      && document.body.classList.contains("pi-installed-loading"));
+  await settle();
+  check("spinner state cleared",
+    !installedBtn.dataset.piLoading && !document.body.classList.contains("pi-installed-loading"));
   check("button becomes active", installedBtn.classList.contains("active"));
   check("site source buttons lose active state",
     !communityBtn.classList.contains("active") && !builtinBtn.classList.contains("active")
@@ -390,39 +468,77 @@ new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
   check("sets source=installed in the URL",
     new URLSearchParams(locationStub.search).get("source") === "installed");
   check("browse-all switched on", clicked.includes("catalog-view-button"));
-  const hidden = (card) => card.classList.contains("pi-filter-hidden");
-  check("installed community card visible", !hidden(cards.a));
+  const builtinClones = stashOf(grid);
+  check("built-in cards harvested into the community grid",
+    builtinClones.length === 1 && builtinClones[0].getAttribute("data-card-plugin") === "x");
+  check("the site's own built-in card left the grid", !grid.children.includes(cards.x));
+  check("installed community cards stay visible", !hidden(cards.a) && !hidden(cards.c));
   check("uninstalled card hidden", hidden(cards.b));
-  check("installed unavailable card visible", !hidden(cards.c));
-  check("built-in card hidden in community scope", hidden(cards.x));
+  check("harvested built-in card visible", builtinClones.length === 1 && !hidden(builtinClones[0]));
+  addClones();
+  await runScan();
+  check("harvested built-in keeps its source link and gets no extension button",
+    builtinClones[0]?.children.some((n) => n.classList.contains("builtin-source-action"))
+      && !builtinClones[0]?.children.some((n) => n.dataset && n.dataset.piState));
 
-  // --- subfilters ------------------------------------------------------------
+  // --- subfilters -------------------------------------------------------------
   const subs = categoryRoot.querySelectorAll("button[data-pi-subfilter]");
   check("three subfilters in the Filter bar", subs.length === 3);
   check("site chips kept before subfilters",
     categoryRoot.children[0] === siteChip && categoryRoot.children[1] === subs[0]);
   const subText = categoryRoot.children.slice(1).map((b) => b.textContent).join("|");
-  check("subfilter labels and counts (community scope)",
-    subText === "All plugins2|Enabled1|Disabled1");
+  check("subfilter labels and combined counts",
+    subText === "All plugins3|Enabled2|Disabled1");
   const subFor = (kind) => subs.find((b) => b.dataset.piSubfilter === kind);
   check("All plugins active by default",
     subFor("all").classList.contains("active")
       && !subFor("enabled").classList.contains("active")
       && !subFor("disabled").classList.contains("active"));
-
   subFor("enabled").click();
-  check("Enabled hides the disabled plugin", !hidden(cards.a) && hidden(cards.c));
-  check("Enabled subfilter active",
-    subFor("enabled").classList.contains("active") && !subFor("all").classList.contains("active"));
+  check("Enabled hides the disabled cards",
+    !hidden(cards.a) && hidden(cards.c) && builtinClones.length === 1 && !hidden(builtinClones[0]));
   subFor("disabled").click();
-  check("Disabled hides the enabled plugin", hidden(cards.a) && !hidden(cards.c));
+  check("Disabled hides the enabled cards",
+    hidden(cards.a) && !hidden(cards.c) && builtinClones.length === 1 && hidden(builtinClones[0]));
   subFor("all").click();
-  check("All plugins restores both", !hidden(cards.a) && !hidden(cards.c));
+  check("All plugins restores everything",
+    !hidden(cards.a) && !hidden(cards.c) && builtinClones.length === 1 && !hidden(builtinClones[0]));
 
-  // --- the site takes over the URL (source click / Reset) --------------------
-  // The interval callback fires syncOnce without returning its promise, so
-  // pump it and drain microtasks with a macrotask tick.
-  const pump = async () => { await intervals[0](); await new Promise((r) => setTimeout(r, 0)); };
+  // --- deactivate by click ------------------------------------------------------
+  installedBtn.click();
+  check("button deactivates", !installedBtn.classList.contains("active"));
+  check("harvested cards removed from the grid", stashOf(grid).length === 0);
+  check("community cards restored and visible",
+    grid.children.includes(cards.a) && !hidden(cards.a) && !hidden(cards.b) && !hidden(cards.c));
+  check("URL back to community default",
+    new URLSearchParams(locationStub.search).get("source") === null);
+  check("browse-all undone", clicked.includes("catalog-view-dock-button"));
+
+  // --- activate from the built-in view: community cards get harvested ----------
+  builtinBtn.click(); // the site's own source switch
+  await pump();
+  installedBtn.click();
+  await settle();
+  check("activated from built-in view", installedBtn.classList.contains("active"));
+  check("real built-in card visible", grid.children.includes(cards.x) && !hidden(cards.x));
+  const communityClones = stashOf(grid);
+  check("installed community cards harvested into the built-in grid",
+    communityClones.length === 2
+      && ["a", "c"].every((id) =>
+        communityClones.some((c) => c.getAttribute("data-card-plugin") === id))
+      && !communityClones.some((c) => c.getAttribute("data-card-plugin") === "b"));
+  addClones();
+  await runScan();
+  const aClone = communityClones.find((c) => c.getAttribute("data-card-plugin") === "a");
+  check("harvested installed card gets its uninstall button back",
+    aClone?.children.some((n) => n.dataset && n.dataset.piState === "uninstall"));
+  check("harvested community card has no dead copy button",
+    !aClone?.children.some((n) => n.dataset && "copyCommand" in n.dataset));
+  check("count stays combined in the built-in view", installedBtn.textContent.includes("3"));
+  check("subfilter counts stay combined",
+    categoryRoot.querySelectorAll("button[data-pi-subfilter]").length === 3);
+
+  // --- the site takes over the URL (source click / Reset) -----------------------
   builtinBtn.classList.add("active");
   locationStub.search = "?source=builtin";
   await pump();
@@ -430,42 +546,28 @@ new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
   check("subfilters removed from Filter bar",
     categoryRoot.querySelectorAll("button[data-pi-subfilter]").length === 0);
   check("site chip back in the bar", categoryRoot.children.length === 1);
-  check("browse-all undone", clicked.includes("catalog-view-dock-button"));
+  check("harvested cards gone with the filter", stashOf(grid).length === 0);
   check("URL keeps the previous source",
     new URLSearchParams(locationStub.search).get("source") === "builtin");
-  check("count follows the active source (builtin: 1 installed)",
-    installedBtn.textContent.includes("1"));
+  check("count is the combined installed total", installedBtn.textContent.includes("3"));
 
-  // --- activate again, now scoped to built-in ---------------------------------
-  installedBtn.click();
-  check("built-in installed card visible in builtin scope", !hidden(cards.x));
-  check("community cards hidden in builtin scope",
-    hidden(cards.a) && hidden(cards.b) && hidden(cards.c));
-  const builtinSubs = categoryRoot.querySelectorAll("button[data-pi-subfilter]");
-  const builtinSubText = builtinSubs.map((b) => b.textContent).join("|");
-  check("subfilter counts follow the builtin source",
-    builtinSubText === "All plugins1|Enabled1|Disabled0");
-  const builtinSubFor = (kind) => builtinSubs.find((b) => b.dataset.piSubfilter === kind);
-  builtinSubFor("enabled").click();
-  check("enabled built-in plugin passes the Enabled filter", !hidden(cards.x));
-  builtinSubFor("disabled").click();
-  check("enabled built-in filtered out under Disabled", hidden(cards.x));
-  builtinSubFor("all").click();
-
-  // --- URL-driven activation (reload / back-forward) --------------------------
-  installedBtn.click(); // off, back to builtin
+  // --- URL-driven activation (reload / back-forward) ---------------------------
   locationStub.search = "?source=installed";
   await pump();
+  await settle();
   check("?source=installed URL activates the filter", installedBtn.classList.contains("active"));
-  check("URL activation keeps the builtin source scope", hidden(cards.a) && !hidden(cards.x));
+  check("URL activation rebuilds the combined list (cached cards re-appended)",
+    grid.children.includes(cards.x) && stashOf(grid).length === 2);
+  check("URL keeps source=installed",
+    new URLSearchParams(locationStub.search).get("source") === "installed");
 
-  // --- deactivate by click ----------------------------------------------------
+  // --- deactivate the URL-driven activation -------------------------------------
   installedBtn.click();
   check("button deactivates", !installedBtn.classList.contains("active"));
   check("previous source restored in URL",
     new URLSearchParams(locationStub.search).get("source") === "builtin");
-  check("all cards visible again",
-    !hidden(cards.a) && !hidden(cards.b) && !hidden(cards.c) && !hidden(cards.x));
+  check("combined list removed",
+    stashOf(grid).length === 0 && !hidden(cards.x));
 
   if (failures.length) {
     console.log("FAILURES (" + failures.length + "):");
