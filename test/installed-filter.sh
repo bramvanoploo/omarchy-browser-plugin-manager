@@ -486,6 +486,8 @@ new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
   check("three subfilters in the Filter bar", subs.length === 3);
   check("site chips kept before subfilters",
     categoryRoot.children[0] === siteChip && categoryRoot.children[1] === subs[0]);
+  check("site category chips hidden while Installed is active",
+    siteChip.classList.contains("pi-filter-hidden"));
   const subText = categoryRoot.children.slice(1).map((b) => b.textContent).join("|");
   check("subfilter labels and combined counts",
     subText === "All plugins3|Enabled2|Disabled1");
@@ -545,7 +547,8 @@ new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
   check("filter switched off by site source click", !installedBtn.classList.contains("active"));
   check("subfilters removed from Filter bar",
     categoryRoot.querySelectorAll("button[data-pi-subfilter]").length === 0);
-  check("site chip back in the bar", categoryRoot.children.length === 1);
+  check("site chip visible again with the filter gone",
+    categoryRoot.children.length === 1 && !siteChip.classList.contains("pi-filter-hidden"));
   check("harvested cards gone with the filter", stashOf(grid).length === 0);
   check("URL keeps the previous source",
     new URLSearchParams(locationStub.search).get("source") === "builtin");

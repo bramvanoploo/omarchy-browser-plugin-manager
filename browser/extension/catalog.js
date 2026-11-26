@@ -731,6 +731,11 @@ button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 
   function ensureInstalledSubfilters() {
     const root = document.getElementById("category-filters");
     if (!root) return;
+    // While Installed is active its three subfilters replace the site's own
+    // category chips: the Filter bar shows only All plugins/Enabled/Disabled.
+    for (const chip of root.querySelectorAll(".category-button:not([data-pi-subfilter])")) {
+      chip.classList.toggle("pi-filter-hidden", installedFilter);
+    }
     if (!installedFilter) {
       for (const button of root.querySelectorAll("button[data-pi-subfilter]")) button.remove();
       return;
