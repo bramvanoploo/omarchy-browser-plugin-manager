@@ -46,9 +46,13 @@
 .card-install.pi-card-update:hover { color: var(--accent, #ffcead); background: var(--panel-2, rgba(127, 127, 127, 0.12)); }
 .card-install.pi-card-button:disabled { opacity: 0.55; cursor: default; }
 .pi-filter-hidden { display: none !important; }
-/* The site's category chips are flex; the count span carries its own
- * 6px gap, the leading icon needs its own. */
-.category-button .pi-icon { margin-right: 6px; }
+/* Match the site's source buttons (which are plain inline blocks): make
+ * only ours a flex row so the leading icon and text align; the count span
+ * keeps the site's own 7px gap. On the active (accent-filled) state the
+ * green puzzle icon flips to the accent's contrast color. */
+.pi-source-button { display: inline-flex; align-items: center; }
+.source-button .pi-icon { margin-right: 6px; }
+.source-button.active .pi-icon { background: var(--accent-contrast, #1d1d21); }
 `;
 
 
@@ -331,7 +335,9 @@
         setRibbon(card, update ? "update" : installed ? "installed" : null);
       }
 
-      ensureInstalledChip();
+      syncFilterFromUrl();
+      ensureInstalledButton();
+      ensureInstalledSubfilters();
       applyInstalledFilter();
     } catch (_e) {
       pluginsById = null;
@@ -409,7 +415,9 @@
     syncing = true;
     try {
       if (await refreshStatuses()) await syncRendered();
-      ensureInstalledChip();
+      syncFilterFromUrl(); // also catches site URL rewrites between scans
+      ensureInstalledButton();
+      ensureInstalledSubfilters();
     } finally {
       syncing = false;
     }
@@ -422,19 +430,26 @@
     });
   }
 
-  // ---- "Installed" filter chip ---------------------------------------------
-  // A chip appended after the marketplace's own category chips in
-  // #category-filters (the MutationObserver re-runs the scan after every
-  // grid re-render, so it is re-appended when the page rebuilds the bar).
+  // ---- "Installed" source button -------------------------------------------
+  // Appended as the last button in the marketplace's source list
+  // (#source-filters, right of "Built-in"), sized and styled like the
+  // site's own source buttons, with the install button's puzzle icon.
   // While active, every card not installed on this machine is hidden, and
   // the site's own "show all" mode is switched on by clicking its browse-all
   // button (its dock button clicked to hand control back) so installed
-  // plugins from every page show at once. Built-in plugins count as
-  // installed - they ship with Omarchy and can only be disabled, never
-  // uninstalled - and keep the site's own card treatment: the extension
-  // never puts an uninstall button on them.
+  // plugins from every page show at once. The URL's source parameter is
+  // set to "installed" so the button behaves like the site's source
+  // buttons: shared/reloaded/back-navigated URLs reopen the view, and the
+  // site writing its own source parameter (clicking Community/Built-in,
+  // Reset, searching) leaves it. The scan re-reads the URL after every
+  // render, which is how popstate navigation flows through as well.
+  // Built-in plugins count as installed - they ship with Omarchy and can
+  // only be disabled, never uninstalled - and keep the site's own card
+  // treatment: the extension never puts an uninstall button on them.
   let installedFilter = false;
+  let installedSub = "all"; // subfilter while installed: all | enabled | disabled
   let showAllByFilter = false;
+  let lastSource = "community"; // site source view to return to / count against
 
   // Synchronous twin of isInstalled() for grid-wide filtering and counts.
   // shortcut: on hosts without the batch status snapshot, the legacy
@@ -449,17 +464,45 @@
     return Boolean(legacyStatuses.get(pluginId));
   }
 
-  // Scope the count to the source list the chip sits beside, like the
-  // marketplace's own chips count per source.
-  function installedCount() {
+  // Enabled flag from the batch snapshot: true/false, or null when the
+  // host predates first-party entries in status_all (enabled/disabled
+  // filtering then covers user plugins only).
+  function pluginEnabled(pluginId) {
+    const entry = statuses && statuses.get(pluginId);
+    return entry && typeof entry.enabled === "boolean" ? entry.enabled : null;
+  }
+
+  function currentSource() {
+    if (installedFilter) return lastSource;
     const active = document.querySelector("#source-filters button.active");
-    const source = active ? active.dataset.source : "community";
-    let total = 0;
+    // Our own button can be the active one (it has no data-source).
+    return (active && active.dataset.source) || lastSource;
+  }
+
+  // Installed cards grouped by the active source list, like the site's
+  // own per-source counts.
+  function installedCounts() {
+    const source = currentSource();
+    const counts = { all: 0, enabled: 0, disabled: 0 };
     for (const plugin of pluginsById.values()) {
       if ((plugin.sourceType || "community") !== source) continue;
-      if (pluginIsInstalled(plugin, plugin.id)) total += 1;
+      if (!pluginIsInstalled(plugin, plugin.id)) continue;
+      counts.all += 1;
+      const enabled = pluginEnabled(plugin.id);
+      if (enabled === true) counts.enabled += 1;
+      else if (enabled === false) counts.disabled += 1;
     }
-    return total;
+    return counts;
+  }
+
+  function installedCardVisible(pluginId) {
+    const plugin = pluginsById.get(pluginId);
+    if (!plugin) return true; // unknown card: leave the site's own view alone
+    if ((plugin.sourceType || "community") !== currentSource()) return false;
+    if (!pluginIsInstalled(plugin, pluginId)) return false;
+    if (installedSub === "all") return true;
+    const enabled = pluginEnabled(pluginId);
+    return installedSub === "enabled" ? enabled === true : enabled === false;
   }
 
   function applyInstalledFilter() {
@@ -468,12 +511,28 @@
       "#plugin-grid article[data-card-plugin], #split-grid [data-split-plugin]"
     )) {
       const id = card.dataset.cardPlugin || card.dataset.splitPlugin;
-      const hide = installedFilter && !pluginIsInstalled(pluginsById.get(id), id);
+      const hide = installedFilter && !installedCardVisible(id);
       card.classList.toggle("pi-filter-hidden", hide);
     }
   }
 
+  // Mirror the filter in the site's source parameter (it only ever writes
+  // source=builtin itself; community is the parameter-less default).
+  function syncInstalledUrl() {
+    const params = new URLSearchParams(location.search);
+    if (installedFilter) params.set("source", "installed");
+    else if (lastSource === "builtin") params.set("source", "builtin");
+    else params.delete("source");
+    const next = `${location.pathname}${params.size ? `?${params}` : ""}${location.hash}`;
+    if (next !== `${location.pathname}${location.search}${location.hash}`) {
+      history.replaceState(null, "", next);
+    }
+  }
+
   function setInstalledFilter(on) {
+    if (on === installedFilter) return;
+    if (on) lastSource = currentSource();
+    else installedSub = "all";
     installedFilter = on;
     const toggle = document.getElementById("catalog-view-toggle");
     const dock = document.getElementById("catalog-view-dock");
@@ -488,50 +547,103 @@
       showAllByFilter = false;
       if (dock && !dock.hidden) document.getElementById("catalog-view-dock-button").click();
     }
+    syncInstalledUrl();
     applyInstalledFilter();
+    // Reflect immediately; waiting for the debounced scan would leave the
+    // button and subfilters stale for up to a debounce interval.
+    ensureInstalledButton();
+    ensureInstalledSubfilters();
   }
 
-  function ensureInstalledChip() {
-    const root = document.getElementById("category-filters");
+  // Reconcile with the site's URL after every render: opening a
+  // source=installed URL turns the view on (load, reload, back/forward),
+  // and the site rewriting its own source parameter (source buttons,
+  // Reset, search, ...) turns it off.
+  function syncFilterFromUrl() {
+    const source = new URLSearchParams(location.search).get("source");
+    if (source && source !== "installed") {
+      lastSource = source === "builtin" ? "builtin" : "community";
+    }
+    const wants = source === "installed";
+    if (wants !== installedFilter) setInstalledFilter(wants);
+    else if (wants) syncInstalledUrl(); // the site rebuilt the URL without our parameter
+  }
+
+  function ensureInstalledButton() {
+    const root = document.getElementById("source-filters");
     if (!root || !pluginsById) return;
-    let chip = root.querySelector("button[data-pi-installed-filter]");
-    if (!chip) {
-      chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "category-button";
-      chip.dataset.piInstalledFilter = "1";
+    let button = root.querySelector("button[data-pi-installed-source]");
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "source-button pi-source-button";
+      button.dataset.piInstalledSource = "1";
       // The install button's puzzle icon, then the label, then the count
-      // span the site's .category-button styles render as its badge.
+      // span the site's .source-button styles render as its badge.
       const icon = document.createElement("span");
       icon.className = "pi-icon pi-icon-install";
       icon.setAttribute("aria-hidden", "true");
       const label = document.createElement("span");
       label.textContent = "Installed";
-      chip.append(icon, label, document.createElement("span"));
-      chip.addEventListener("click", () => {
-        setInstalledFilter(!installedFilter);
-        ensureInstalledChip(); // reflect active/aria before the next scan tick
-      });
-      root.append(chip);
+      button.append(icon, label, document.createElement("span"));
+      button.addEventListener("click", () => setInstalledFilter(!installedFilter));
+      root.append(button); // after the site's Built-in button
     }
-    chip.classList.toggle("active", installedFilter);
-    chip.setAttribute("aria-pressed", String(installedFilter));
-    chip.lastElementChild.textContent = String(installedCount());
+    button.classList.toggle("active", installedFilter);
+    button.setAttribute("aria-pressed", String(installedFilter));
+    button.lastElementChild.textContent = String(installedCounts().all);
+    // The source list is single-select: while our button is active the
+    // site's own two lose their active mark (clicking one leaves installed
+    // mode via the URL sync; the site re-marks them on its next render).
+    if (installedFilter) {
+      for (const site of root.querySelectorAll("button[data-source].active")) {
+        site.classList.remove("active");
+        site.setAttribute("aria-pressed", "false");
+      }
+    }
+  }
+
+  // While installed is active, the filter bar gets All plugins / Enabled /
+  // Disabled subfilters (the site's category chips keep working alongside).
+  function ensureInstalledSubfilters() {
+    const root = document.getElementById("category-filters");
+    if (!root) return;
+    if (!installedFilter) {
+      for (const button of root.querySelectorAll("button[data-pi-subfilter]")) button.remove();
+      return;
+    }
+    const counts = installedCounts();
+    for (const [kind, label, total] of [
+      ["all", "All plugins", counts.all],
+      ["enabled", "Enabled", counts.enabled],
+      ["disabled", "Disabled", counts.disabled],
+    ]) {
+      let button = root.querySelector(`button[data-pi-subfilter="${kind}"]`);
+      if (!button) {
+        button = document.createElement("button");
+        button.type = "button";
+        button.className = "category-button";
+        button.dataset.piSubfilter = kind;
+        const text = document.createElement("span");
+        text.textContent = label;
+        button.append(text, document.createElement("span"));
+        button.addEventListener("click", () => {
+          installedSub = kind;
+          applyInstalledFilter();
+          ensureInstalledSubfilters();
+        });
+        root.append(button);
+      }
+      button.classList.toggle("active", installedSub === kind);
+      button.setAttribute("aria-pressed", String(installedSub === kind));
+      button.lastElementChild.textContent = String(total);
+    }
   }
 
   async function init() {
     // Buttons only ever exist on machines that can act on them.
     if (!(await pingHost())) return;
     injectStyles("pi-catalog-styles", STYLES);
-    const clearButton = document.getElementById("clear-filters");
-    if (clearButton) {
-      // The site's Reset button clears its own filters; the Installed chip
-      // rides along (the site re-renders the grid on its click either way).
-      clearButton.addEventListener("click", () => {
-        if (installedFilter) setInstalledFilter(false);
-        ensureInstalledChip();
-      });
-    }
     await refreshStatuses();
     await scan();
     if (document.body) {

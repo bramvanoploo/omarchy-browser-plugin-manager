@@ -1,336 +1,480 @@
-#!/bin/bash
-# Smoke test for the catalog page's "Installed" category chip (catalog.js):
-# chip placement/count/icon, card hiding incl. built-in cards (counted as
-# installed, never given a button), site copy-button takeover, disabled
-# buttons left alone, and the browse-all takeover. catalog.js runs in a
-# node vm against a fake DOM supporting only the selectors and methods the
-# script actually uses (node-vm pattern from extension-guards.sh).
+#!/usr/bin/env bash
+# Regression test: the Installed source filter in catalog.js.
+#
+# Runs catalog.js in a node vm with a small DOM shim and checks that:
+#   - an "Installed" source button (install icon + label + count) is appended
+#     to #source-filters, right of the site's Built-in button;
+#   - clicking it activates the filter: site source buttons lose .active, the
+#     URL gets ?source=installed, browse-all is switched on, only installed
+#     cards stay visible, and All plugins/Enabled/Disabled subfilter buttons
+#     appear in the category bar with counts;
+#   - clicking it again restores the previous source in the URL;
+#   - a source click by the site itself (URL rewrite + re-rendered source
+#     buttons) turns the filter off, and a ?source=installed URL (reload or
+#     back/forward) turns it on;
+#   - built-in plugins never get an uninstall button.
 #
 # Usage: test/installed-filter.sh   (exit 0 = all checks pass)
 set -u
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CAT="$REPO_ROOT/browser/extension/catalog.js"
-[[ -f "$CAT" ]] || { echo "missing $CAT" >&2; exit 1; }
 
-CAT="$CAT" node - <<'NODE'
-const fs = require("node:fs");
-const vm = require("node:vm");
+CATALOG_JS="${CATALOG_JS:-browser/extension/catalog.js}"
 
-let failures = 0;
-const check = (label, ok) => {
-  if (!ok) failures += 1;
-  console.log(`${ok ? "ok   " : "FAIL "} ${label}`);
-};
+EXTENSION_CATALOG_JS="$CATALOG_JS" node - <<'NODE'
+const fs = require("fs");
+const vm = require("vm");
 
-// --- fake DOM ------------------------------------------------------------
-// Selector matching covers only the forms catalog.js uses: comma lists of
-// tag/.class/[attr] parts, a trailing :not([attr]), and ":scope > ..."
-// scoped to direct children. dataset keys map camelCase <-> data-kebab.
-const datasetHas = (el, kebab) =>
-  el.dataset[kebab.replace(/-(\w)/g, (_m, c) => c.toUpperCase())] !== undefined;
-const parsePart = (part) => {
-  const m = part.match(/^([a-z0-9]+)?((?:\.[\w-]+)*)((?:\[[\w-]+(?:="[^"]*")?\])*)((?::not\(\[([\w-]+)\]\))?(?::disabled)?)?$/i);
-  if (!m) throw new Error(`fake DOM cannot parse selector part: ${part}`);
-  const attrs = [...part.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)];
-  return {
-    tag: m[1] ? m[1].toLowerCase() : null,
-    classes: [...part.matchAll(/\.([\w-]+)/g)].map((x) => x[1]),
-    attrs: attrs.map((a) => [a[1], a[2]]),
-    not: (part.match(/:not\(\[([\w-]+)\]\)/) || [])[1] || null,
-    disabled: part.includes(":disabled"),
-  };
-};
-const matchesPart = (el, part) => {
-  const p = parsePart(part);
-  if (p.tag && el.tagName !== p.tag) return false;
-  for (const c of p.classes) if (!el.classList.contains(c)) return false;
-  for (const [name, value] of p.attrs) {
-    if (name.startsWith("data-")) {
-      if (!datasetHas(el, name.slice(5))) return false;
-    } else if (el.getAttribute(name) === null) return false;
-  }
-  if (p.disabled && el.disabled !== true) return false;
-  if (p.not && datasetHas(el, p.not)) return false;
-  return true;
-};
+const failures = [];
+const check = (label, ok) => { if (!ok) failures.push(label); };
 
-class ClassList {
-  constructor(el) {
-    this.el = el;
-    this.items = new Set();
-  }
-  add(...names) { names.forEach((n) => this.items.add(n)); }
-  remove(...names) { names.forEach((n) => this.items.delete(n)); }
-  contains(name) { return this.items.has(name); }
-  toggle(name, on) { if (on) this.items.add(name); else this.items.delete(name); }
-}
-
+// --- tiny DOM shim ---------------------------------------------------------
 class El {
-  constructor(tagName) {
-    this.tagName = tagName.toLowerCase();
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
     this.children = [];
-    this.parentElement = null;
-    this.dataset = {};
     this.attrs = {};
+    this.dataset = {};
     this.listeners = {};
+    this._text = "";
     this.style = {};
-    this.classList = new ClassList(this);
+    this.hidden = false;
+    this.parentNode = null;
+    this._classes = new Set();
+    this.classList = {
+      add: (...cs) => cs.forEach((c) => this._classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => this._classes.delete(c)),
+      contains: (c) => this._classes.has(c),
+      toggle: (c, on) => (on ? this._classes.add(c) : this._classes.delete(c)),
+    };
   }
-  get className() { return [...this.classList.items].join(" "); }
-  set className(value) {
-    this.classList.items = new Set(String(value).split(/\s+/).filter(Boolean));
+  get className() { return [...this._classes].join(" "); }
+  set className(v) { this._classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    if (k.startsWith("data-")) {
+      const key = k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase());
+      this.dataset[key] = String(v);
+    }
   }
-  setAttribute(name, value) { this.attrs[name] = String(value); }
-  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
-  set textContent(value) { this._text = String(value); }
-  get textContent() { return this._text ?? this.children.map((c) => c.textContent).join(""); }
-  append(...nodes) { for (const n of nodes) { n.parentElement = this; this.children.push(n); } }
-  insertBefore(node, ref) {
-    node.parentElement = this;
-    const at = Math.max(this.children.indexOf(ref), 0);
-    this.children.splice(at, 0, node);
-  }
-  remove() {
-    const at = this.parentElement ? this.parentElement.children.indexOf(this) : -1;
-    if (at >= 0) this.parentElement.children.splice(at, 1);
-    this.parentElement = null;
-  }
-  replaceWith(node) {
-    const parent = this.parentElement;
-    if (!parent) return;
-    const at = parent.children.indexOf(this);
-    parent.children[at] = node;
-    node.parentElement = parent;
-    this.parentElement = null;
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  hasAttribute(k) { return k in this.attrs; }
+  appendChild(el) { el.parentNode = this; this.children.push(el); return el; }
+  append(...nodes) {
+    for (const n of nodes) {
+      this.appendChild(n instanceof El ? n : Object.assign(new El("#text"), { _text: String(n) }));
+    }
   }
   get firstElementChild() { return this.children[0] || null; }
+  get parentElement() { return this.parentNode; }
   get lastElementChild() { return this.children[this.children.length - 1] || null; }
   get nextElementSibling() {
-    const sibs = this.parentElement ? this.parentElement.children : [];
-    return sibs[sibs.indexOf(this) + 1] || null;
+    if (!this.parentNode) return null;
+    const i = this.parentNode.children.indexOf(this);
+    return this.parentNode.children[i + 1] || null;
   }
-  matches(selector) { return selector.split(",").some((p) => matchesPart(this, p.trim())); }
-  closest(selector) {
-    for (let node = this; node; node = node.parentElement) {
-      if (node.matches(selector)) return node;
-    }
-    return null;
+  get previousElementSibling() {
+    if (!this.parentNode) return null;
+    const i = this.parentNode.children.indexOf(this);
+    return i > 0 ? this.parentNode.children[i - 1] : null;
   }
-  addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
-  dispatch(type) { (this.listeners[type] || []).forEach((h) => h({ isTrusted: true })); }
-  click() { this.dispatch("click"); }
-  descendants() { return [...this.children, ...this.children.flatMap((c) => c.descendants())]; }
-  querySelectorAll(selector) {
-    const parts = selector.split(",").map((p) => p.trim());
-    if (parts.some((p) => p.startsWith(":scope >"))) {
-      const rest = parts.map((p) => p.replace(":scope > ", ""));
-      return this.children.filter((c) => rest.some((r) => c.matches(r)));
-    }
-    return this.descendants().filter((el) => el.matches(selector));
+  insertBefore(el, ref) {
+    const i = ref ? this.children.indexOf(ref) : this.children.length;
+    if (i < 0) return this.appendChild(el);
+    el.parentNode = this;
+    this.children.splice(i, 0, el);
+    return el;
   }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.children.indexOf(this);
+    if (i >= 0) this.parentNode.children.splice(i, 1);
+    this.parentNode = null;
+  }
+  replaceWith(el) { this.parentNode?.insertBefore(el, this); this.remove(); }
+  closest(sel) { let n = this; while (n) { if (matches(n, sel)) return n; n = n.parentNode; } return null; }
+  matches(sel) { return matches(this, sel); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => n.children.forEach((c) => { if (matches(c, sel)) out.push(c); walk(c); });
+    walk(this);
+    return out;
+  }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  dispatch(event) { (this.listeners[event.type] || []).forEach((fn) => fn(event)); }
+  click() { this.dispatch({ type: "click", isTrusted: true }); }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.children = []; this._text = String(v); }
 }
-
-// Registry-driven: document-level queries answer from arrays the test owns
-// (site renders replace innerHTML wholesale; the test simulates that).
-const registry = new Map();
-const byId = new Map();
-const documentStub = {
-  hidden: false,
-  addEventListener() {},
-  getElementById(id) { return byId.get(id) || null; },
-  createElement(tagName) { return new El(tagName); },
-  querySelectorAll(selector) { return registry.get(selector) || []; },
-  querySelector() { return null; },
+// Selector subset: comma lists, tag, .class, [attr], [attr="value"],
+// :not(...), :disabled.
+const parsePart = (part) => {
+  const sels = [];
+  let rest = part;
+  const notRe = /^:not\((.+)\)/;
+  while (rest.length) {
+    if (rest.startsWith(":not(")) {
+      const m = notRe.exec(rest);
+      if (!m) throw new Error("bad selector: " + part);
+      sels.push({ kind: "not", inner: parsePart(m[1]) });
+      rest = rest.slice(m[0].length);
+    } else if (rest.startsWith(":disabled")) {
+      sels.push({ kind: "disabled" });
+      rest = rest.slice(9);
+    } else if (rest.startsWith(".")) {
+      const m = /^\.([\w-]+)/.exec(rest);
+      sels.push({ kind: "class", v: m[1] });
+      rest = rest.slice(m[0].length);
+    } else if (rest.startsWith("[")) {
+      const m = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(rest);
+      sels.push({ kind: "attr", name: m[1], value: m[2] });
+      rest = rest.slice(m[0].length);
+    } else {
+      const m = /^[a-zA-Z][\w-]*/.exec(rest);
+      if (!m) throw new Error("bad selector: " + part);
+      sels.push({ kind: "tag", v: m[0].toUpperCase() });
+      rest = rest.slice(m[0].length);
+    }
+  }
+  return sels;
 };
-
-// --- page fixture ----------------------------------------------------------
-const card = (id) => {
-  const el = new El("article");
-  el.classList.add("plugin-card");
-  el.dataset.cardPlugin = id;
-  return el;
-};
-const installBtn = (pluginId, { disabled = false } = {}) => {
-  const el = new El("button");
-  el.classList.add("card-install");
-  el.dataset.copyCommand = `omarchy plugin install ${pluginId}`;
-  el.dataset.pluginId = pluginId;
-  if (disabled) el.disabled = true;
-  return el;
-};
-
-// a: installable community plugin, installed on this machine.
-const aCard = card("a");
-const aCopy = installBtn("a");
-aCard.append(aCopy);
-// b: community plugin with the site's normal copy-install button, not
-// installed on this machine.
-const bCard = card("b");
-const bCopy = installBtn("b");
-bCard.append(bCopy);
-// x: built-in plugin card - site renders a plain "View source" link.
-const xCard = card("x");
-const xLink = new El("a");
-xLink.classList.add("card-install", "builtin-source-action");
-xCard.append(xLink);
-// c: community plugin, installed, no copy button (manual install).
-const cCard = card("c");
-const cSpan = new El("span");
-cSpan.classList.add("card-install", "unavailable");
-cSpan.textContent = "Manual";
-cCard.append(cSpan);
-
-const cardArticleEls = [aCard, bCard, xCard, cCard];
-const cardEls = [...cardArticleEls]; // filter also hides split tiles
-registry.set("article[data-card-plugin]", cardArticleEls);
-registry.set("button.card-install[data-copy-command]:not([data-pi-seen])", [aCopy, bCopy]);
-registry.set("#plugin-grid article[data-card-plugin], #split-grid [data-split-plugin]", cardEls);
-registry.set('button.card-install[data-pi-state="install"], button.card-install[data-pi-state="uninstall"], button.card-install[data-pi-state="update"]', []);
-registry.set("[data-pi-passive-ribbon]", []);
-
-const categoryRoot = new El("div");
-categoryRoot.id = "category-filters";
-const siteChip = new El("button");
-siteChip.className = "category-button active";
-categoryRoot.append(siteChip);
-byId.set("category-filters", categoryRoot);
-
-const viewToggle = new El("div");
-let viewButtonClicked = 0;
-const viewButton = new El("button");
-viewButton.addEventListener("click", () => {
-  viewButtonClicked += 1;
-  viewToggle.hidden = true; // what the site does when browse-all switches on
-  viewDock.hidden = false;
+const parseSelector = (sel) =>
+  sel.replace(/^:scope\s*>\s*/, "").split(",").map((p) => parsePart(p.trim()));
+const matchesPart = (el, sel) => sel.every((s) => {
+  if (s.kind === "tag") return el.tagName === s.v;
+  if (s.kind === "class") return el.classList.contains(s.v);
+  if (s.kind === "disabled") return "disabled" in el.attrs;
+  if (s.kind === "not") return !matchesPart(el, s.inner);
+  if (s.name.startsWith("data-")) {
+    // Real DOM reflects data-* between attrs and dataset; the shim does not,
+    // so accept either side.
+    const key = s.name.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase());
+    const actual = key in el.dataset ? el.dataset[key] : el.attrs[s.name];
+    if (actual === undefined) return false;
+    return s.value === undefined || actual === s.value;
+  }
+  if (!(s.name in el.attrs)) return false;
+  return s.value === undefined || el.attrs[s.name] === s.value;
 });
-byId.set("catalog-view-toggle", viewToggle);
-byId.set("catalog-view-button", viewButton);
-const viewDock = new El("div");
-viewDock.hidden = true;
-let dockButtonClicked = 0;
-const dockButton = new El("button");
-dockButton.addEventListener("click", () => {
-  dockButtonClicked += 1;
-  viewDock.hidden = true;
-  viewToggle.hidden = false;
-});
-byId.set("catalog-view-dock", viewDock);
-byId.set("catalog-view-dock-button", dockButton);
-const clearEl = new El("button");
-byId.set("clear-filters", clearEl);
+const matches = (el, sel) => parseSelector(sel).some((parts) => matchesPart(el, parts));
 
-const catalog = [
-  { id: "a", name: "A", sourceType: "community", installAvailable: true, upstreamCheckStatus: "ok", installCommand: "omarchy plugin install a", repo: "https://github.com/o/a" },
-  { id: "b", name: "B", sourceType: "community", installAvailable: true, upstreamCheckStatus: "ok", installCommand: "omarchy plugin install b", repo: "https://github.com/o/b" },
-  { id: "c", name: "C", sourceType: "community", installAvailable: false },
-  { id: "x", name: "X", sourceType: "builtin", builtIn: true },
-];
-const statuses = [{ id: "a", installed: true, enabled: true }, { id: "c", installed: true, enabled: true }];
-
-let statusAllRequested = false;
-let syncInterval = null;
-const sandbox = {
-  console,
-  document: documentStub,
-  getComputedStyle: () => ({ position: "static" }),
-  MutationObserver: class { observe() {} },
-  setInterval: (fn) => { syncInterval = fn; return 0; },
-  setTimeout: (fn) => { fn(); return 0; },
-  PlugBrug: {
-    talkToHost: async (message) => {
-      if (message.type === "ping") return { ok: true, host: "/bin/host", version: "test" };
-      if (message.type === "status_all") { statusAllRequested = true; return { ok: true, plugins: statuses }; }
-      return null;
-    },
-    // Mirrors the real util.js installable() rule for this fixture.
-    installable: (plugin) => Boolean(
-      plugin && plugin.installAvailable && plugin.upstreamCheckStatus !== "failed" &&
-      !plugin.builtIn && (plugin.installCommand || "").length > 0 &&
-      /^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(plugin.repo || "")
-    ),
-    loadCatalog: async () => ({ plugins: catalog }),
-    injectStyles: () => {},
+const document = {
+  documentElement: new El("html"),
+  head: new El("head"),
+  readyState: "complete",
+  createElement: (tag) => new El(tag),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (sel) => document.querySelectorAll(sel)[0] || null,
+  querySelectorAll: (sel) => {
+    const reg = registry.get(sel);
+    // Registry arrays are live-ish snapshots; still apply the selector so
+    // parts like :not([data-pi-seen]) work.
+    if (reg) return reg.filter((el) => el.parentNode && matches(el, sel));
+    // Resolve "#id descendant" selectors live (the site re-renders those roots).
+    return sel.split(",").map((s) => s.trim()).flatMap((s) => {
+      const m = /^#([\w-]+)\s+(.+)$/.exec(s);
+      if (!m) return [];
+      const root = byId.get(m[1]);
+      return root ? root.querySelectorAll(m[2]) : [];
+    });
   },
 };
-sandbox.window = sandbox;
-vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(process.env.CAT, "utf8"), sandbox, { filename: "catalog.js" });
+const registry = new Map(); // document-level querySelectorAll (exact-string keys)
+const byId = new Map();
+const setRegistry = (sel, els) => registry.set(sel, els);
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 30));
+class ResizeObserver { observe() {} unobserve() {} disconnect() {} }
+class MutationObserver {
+  constructor(cb) { this.cb = cb; }
+  observe() {} disconnect() {}
+  trigger() { this.cb(); }
+}
+const intervals = [];
+
+// --- page fixture: one grid with the site's card markup --------------------
+const makeCard = (id, kind) => {
+  const card = new El("article");
+  card.setAttribute("data-card-plugin", id);
+  card.classList.add("plugin-card");
+  if (kind === "copy") {
+    const btn = new El("button");
+    btn.classList.add("card-install");
+    btn.setAttribute("data-copy-command", "omarchy plugin install " + id);
+    btn.setAttribute("data-plugin-id", id);
+    card.appendChild(btn);
+  } else if (kind === "manual") {
+    const span = new El("span");
+    span.classList.add("card-install", "unavailable");
+    span.textContent = "Manual";
+    card.appendChild(span);
+  } else if (kind === "link") {
+    const a = new El("a");
+    a.classList.add("card-install", "builtin-source-action");
+    a.setAttribute("href", "https://github.com/omarchy-dev/omarchy");
+    a.textContent = "View source";
+    card.appendChild(a);
+  }
+  return card;
+};
+
+const cards = {
+  a: makeCard("a", "copy"),        // installed community plugin, enabled
+  b: makeCard("b", "copy"),        // not installed community plugin
+  c: makeCard("c", "manual"),      // installed community plugin, disabled
+  x: makeCard("x", "link"),        // installed built-in plugin, enabled
+};
+setRegistry("article[data-card-plugin]", Object.values(cards));
+setRegistry("button.card-install[data-copy-command]:not([data-pi-seen])",
+  Object.values(cards).flatMap((card) =>
+    card.children.filter((n) => n.dataset && "copyCommand" in n.dataset)));
+
+const catalog = {
+  a: { id: "a", name: "Alpha", repo: "https://github.com/one/alpha", installCommand: ["omarchy", "plugin", "install", "a"], installAvailable: true, builtIn: false, sourceType: "community" },
+  b: { id: "b", name: "Beta", repo: "https://github.com/two/beta", installCommand: ["omarchy", "plugin", "install", "b"], installAvailable: true, builtIn: false, sourceType: "community" },
+  c: { id: "c", name: "Gamma", repo: "https://github.com/three/gamma", installCommand: "omarchy plugin install c", installAvailable: false, builtIn: false, sourceType: "community" },
+  x: { id: "x", name: "Built in", repo: "https://github.com/omarchy-dev/omarchy", installCommand: "", installAvailable: false, builtIn: true, sourceType: "builtin" },
+};
+
+// statuses exactly as the (updated) host status_all sends them: every
+// installed plugin, built-ins included, with firstParty and enabled flags.
+const statuses = new Map([
+  ["a", { id: "a", installed: true, enabled: true, barWidget: false, firstParty: false }],
+  ["c", { id: "c", installed: true, enabled: false, barWidget: false, firstParty: false }],
+  ["x", { id: "x", installed: true, enabled: true, barWidget: true, firstParty: true }],
+]);
+
+// --- sandbox ---------------------------------------------------------------
+// Talk like the host so status refreshes during polling keep real data.
+const talkToHost = (msg) => {
+  if (msg.type === "ping") return Promise.resolve({ ok: true });
+  if (msg.type === "status_all") return Promise.resolve({ ok: true, plugins: [...statuses.values()] });
+  if (msg.type === "status") {
+    const s = statuses.get(msg.id);
+    return Promise.resolve(s ? { ...s, ok: true } : { ok: false });
+  }
+  return { type: msg.type, id: msg.id, ok: true };
+};
+const clicked = [];
+const makeControl = (id, hidden) => {
+  const el = new El("button");
+  el.id = id;
+  byId.set(id, el);
+  if (hidden) { el.style.display = "none"; el.hidden = true; }
+  el.addEventListener("click", () => clicked.push(id));
+  return el;
+};
+const viewToggle = new El("div"); // the site's show-all toggle wrapper
+byId.set("catalog-view-toggle", viewToggle);
+const viewButton = makeControl("catalog-view-button", false);
+const dockButton = makeControl("catalog-view-dock-button", true);
+makeControl("catalog-view-dock", true);
+// Mimic the site: browse-all reveals the dock to get back to pages.
+viewButton.addEventListener("click", () => {
+  for (const el of [dockButton, byId.get("catalog-view-dock")]) {
+    el.style.display = "";
+    el.hidden = false;
+  }
+});
+
+const locationStub = { pathname: "/", search: "", hash: "" };
+const historyStub = {
+  replaceState(_state, _title, url) {
+    const m = /\?[^#]*/.exec(String(url));
+    locationStub.search = m ? m[0] : "";
+  },
+};
+
+const sandbox = {
+  window: null,
+  document,
+  location: locationStub,
+  history: historyStub,
+  URLSearchParams,
+  console,
+  setTimeout,
+  clearTimeout,
+  setInterval: (fn) => { intervals.push(fn); return 0; },
+  clearInterval: () => {},
+  addEventListener: () => {},
+  getComputedStyle: (el) => el.style,
+  ResizeObserver,
+  MutationObserver,
+};
+sandbox.window = sandbox;
+
+const PlugBrug = {
+  talkToHost,
+  installable: (p) => Boolean(
+    p && p.installAvailable
+      && p.upstreamCheckStatus !== "failed"
+      && !p.builtIn
+      && Array.isArray(p.installCommand) && p.installCommand.length > 0
+      && typeof p.repo === "string"
+      && /^https:\/\/(www\.)?github\.com\/[^/?#]+\/[^/?#]+\/?$/.test(p.repo)
+  ),
+  loadCatalog: async () => ({ plugins: Object.values(catalog) }),
+  injectStyles: () => {},
+};
+sandbox.PlugBrug = PlugBrug;
+
+const sourceRoot = new El("div");
+byId.set("source-filters", sourceRoot);
+const makeSourceButton = (source, active) => {
+  const btn = new El("button");
+  btn.classList.add("source-button");
+  if (active) btn.classList.add("active");
+  btn.setAttribute("data-source", source);
+  btn.setAttribute("aria-pressed", active ? "true" : "false");
+  sourceRoot.appendChild(btn);
+  return btn;
+};
+const communityBtn = makeSourceButton("community", true);
+const builtinBtn = makeSourceButton("builtin", false);
+
+const categoryRoot = new El("div");
+byId.set("category-filters", categoryRoot);
+const siteChip = new El("button");
+siteChip.classList.add("category-button", "active");
+siteChip.setAttribute("data-category", "all");
+categoryRoot.appendChild(siteChip);
+
+const grid = new El("div");
+byId.set("plugin-grid", grid);
+Object.values(cards).forEach((card) => grid.appendChild(card));
+
+const source = fs.readFileSync(process.env.EXTENSION_CATALOG_JS, "utf8");
+const context = vm.createContext(sandbox);
+new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
 
 (async () => {
-  await flush();
+  await new Promise((r) => setTimeout(r, 50)); // let init() finish
 
-  // Chip: last chip in the bar, label "Installed", install-button icon,
-  // count scoped to the active source list (a + c installed = 2).
-  const chip = categoryRoot.children[1];
-  check("Installed chip appended after the site chips",
-    categoryRoot.children.length === 2 && chip && chip.dataset.piInstalledFilter === "1");
-  check("Chip label is Installed",
-    chip && [...chip.children].some((el) => el.textContent === "Installed"));
-  check("Chip icon is the install-button icon",
-    chip && chip.children[0].classList.contains("pi-icon-install"));
-  check("Chip count span shows the installed count",
-    chip && chip.children[chip.children.length - 1].textContent === "2");
+  // --- legacy card behavior still holds -----------------------------------
+  const findButton = (card, state) =>
+    card.children.find((n) => n.dataset && n.dataset.piState === state);
 
-  const hidden = (el) => el.classList.contains("pi-filter-hidden");
+  check("installed card keeps uninstall button", findButton(cards.a, "uninstall"));
+  check("install action is labelled", findButton(cards.a, "uninstall")?.textContent.includes("Uninstall"));
+  check("uninstalled card gets install button", findButton(cards.b, "install"));
+  check("site copy button kept next to extension button",
+    cards.b.children.some((n) => n.dataset && "copyCommand" in n.dataset));
+  check("unavailable card gets uninstall from passive mount", findButton(cards.c, "uninstall"));
+  check("built-in keeps its source link",
+    cards.x.children.some((n) => n.classList.contains("builtin-source-action")));
+  check("built-in card has no extension button or ribbon",
+    !cards.x.children.some((n) => n.dataset && n.dataset.piState) && cards.x.children.length === 1);
 
-  // Takeover: activating the chip clicks the site's browse-all button.
-  chip.dispatch("click");
-  check("Activate clicks the site's show-all button", viewButtonClicked === 1);
-  check("Installed card stays visible", !hidden(aCard));
-  check("Not-installed card is hidden", hidden(bCard));
-  check("Built-in card stays visible (built-ins count as installed)", !hidden(xCard));
-  check("Chip marked active", chip.classList.contains("active"));
+  // --- the Installed source button -----------------------------------------
+  const installedBtn = sourceRoot.querySelector("button[data-pi-installed-source]");
+  check("installed source button exists", installedBtn);
+  check("placed right of the Built-in button",
+    sourceRoot.children[sourceRoot.children.length - 2] === builtinBtn
+      && sourceRoot.children[sourceRoot.children.length - 1] === installedBtn);
+  check("site source buttons kept intact",
+    sourceRoot.children[0] === communityBtn && sourceRoot.children[1] === builtinBtn);
+  check("matches site button style", installedBtn.classList.contains("source-button"));
+  check("labelled Installed", installedBtn.textContent.includes("Installed"));
+  check("count shows installed plugins in current (community) source",
+    installedBtn.textContent.includes("2"));
+  check("icon comes before the label",
+    installedBtn.children[0]?.classList.contains("pi-icon-install")
+      && installedBtn.children[1].textContent.includes("Installed"));
 
-  // The extension takes over installed cards: the site's own copy-install
-  // button is replaced by the labelled Uninstall button...
-  await flush();
-  const aButton = aCard.querySelectorAll("button").find((el) => el.dataset.piState === "uninstall");
-  check("Installed card gets the labelled Uninstall button",
-    aButton && aButton.textContent.includes("Uninstall"));
-  // ...the site copy-install-command button is gone (installed plugin),
-  check("Site copy-install button removed from installed card", !aCard.children.includes(aCopy));
-  // ...a not-installed plugin keeps its copy button and gets an Install button,
-  check("Not-installed card gets extension Install button next to copy",
-    bCard.children.includes(bCopy)
-    && bCard.children.some((el) => el.classList.contains("pi-card-button") && el.dataset.piState === "install"));
-  // ...and an installed but not installable plugin (no site button) gets an
-  // Uninstall button in place of its manual span.
-  check("Installed manual-install card gets an Uninstall button",
-    cCard.children.some((el) => el.classList.contains("pi-card-button") && el.dataset.piState === "uninstall"));
-  // Built-ins never get an uninstall button (they can only be disabled).
-  check("Built-in card keeps its site link, no extension button",
-    xCard.children.includes(xLink) && !xCard.children.some((el) => el.classList.contains("pi-card-button")));
+  // --- activate by click ----------------------------------------------------
+  installedBtn.click();
+  check("button becomes active", installedBtn.classList.contains("active"));
+  check("site source buttons lose active state",
+    !communityBtn.classList.contains("active") && !builtinBtn.classList.contains("active")
+      && communityBtn.getAttribute("aria-pressed") === "false");
+  check("sets source=installed in the URL",
+    new URLSearchParams(locationStub.search).get("source") === "installed");
+  check("browse-all switched on", clicked.includes("catalog-view-button"));
+  const hidden = (card) => card.classList.contains("pi-filter-hidden");
+  check("installed community card visible", !hidden(cards.a));
+  check("uninstalled card hidden", hidden(cards.b));
+  check("installed unavailable card visible", !hidden(cards.c));
+  check("built-in card hidden in community scope", hidden(cards.x));
 
-  // Deactivating hands browse-all back to the site's dock button.
-  chip.dispatch("click");
-  check("Deactivate clicks the site's dock button", dockButtonClicked === 1);
-  check("All cards visible again", cardEls.every((el) => !hidden(el)));
-  check("Chip no longer active", !chip.classList.contains("active"));
+  // --- subfilters ------------------------------------------------------------
+  const subs = categoryRoot.querySelectorAll("button[data-pi-subfilter]");
+  check("three subfilters in the Filter bar", subs.length === 3);
+  check("site chips kept before subfilters",
+    categoryRoot.children[0] === siteChip && categoryRoot.children[1] === subs[0]);
+  const subText = categoryRoot.children.slice(1).map((b) => b.textContent).join("|");
+  check("subfilter labels and counts (community scope)",
+    subText === "All plugins2|Enabled1|Disabled1");
+  const subFor = (kind) => subs.find((b) => b.dataset.piSubfilter === kind);
+  check("All plugins active by default",
+    subFor("all").classList.contains("active")
+      && !subFor("enabled").classList.contains("active")
+      && !subFor("disabled").classList.contains("active"));
 
-  // The site's Reset button clears the extension filter too.
-  chip.dispatch("click"); // re-activate
-  await flush();
-  clearEl.dispatch("click");
-  check("Site Reset clears the extension filter",
-    !chip.classList.contains("active") && cardEls.every((el) => !hidden(el)));
-  check("Site Reset hands browse-all back", dockButtonClicked === 2);
+  subFor("enabled").click();
+  check("Enabled hides the disabled plugin", !hidden(cards.a) && hidden(cards.c));
+  check("Enabled subfilter active",
+    subFor("enabled").classList.contains("active") && !subFor("all").classList.contains("active"));
+  subFor("disabled").click();
+  check("Disabled hides the enabled plugin", hidden(cards.a) && !hidden(cards.c));
+  subFor("all").click();
+  check("All plugins restores both", !hidden(cards.a) && !hidden(cards.c));
 
-  // State sync keeps the chip count current (c uninstalled on the desktop).
-  statuses.length = 0;
-  statuses.push({ id: "a", installed: true, enabled: true });
-  await syncInterval();
-  await flush();
-  check("Chip count follows host state",
-    chip.children[chip.children.length - 1].textContent === "1");
-  chip.dispatch("click"); // filter on again: hiding uses the fresh snapshot
-  check("Freshly uninstalled plugin is hidden", hidden(cCard));
-  check("Still-installed plugin stays visible", !hidden(aCard));
+  // --- the site takes over the URL (source click / Reset) --------------------
+  // The interval callback fires syncOnce without returning its promise, so
+  // pump it and drain microtasks with a macrotask tick.
+  const pump = async () => { await intervals[0](); await new Promise((r) => setTimeout(r, 0)); };
+  builtinBtn.classList.add("active");
+  locationStub.search = "?source=builtin";
+  await pump();
+  check("filter switched off by site source click", !installedBtn.classList.contains("active"));
+  check("subfilters removed from Filter bar",
+    categoryRoot.querySelectorAll("button[data-pi-subfilter]").length === 0);
+  check("site chip back in the bar", categoryRoot.children.length === 1);
+  check("browse-all undone", clicked.includes("catalog-view-dock-button"));
+  check("URL keeps the previous source",
+    new URLSearchParams(locationStub.search).get("source") === "builtin");
+  check("count follows the active source (builtin: 1 installed)",
+    installedBtn.textContent.includes("1"));
 
-  process.exit(failures === 0 ? 0 : 1);
-})().catch((e) => { console.error(e); process.exit(2); });
+  // --- activate again, now scoped to built-in ---------------------------------
+  installedBtn.click();
+  check("built-in installed card visible in builtin scope", !hidden(cards.x));
+  check("community cards hidden in builtin scope",
+    hidden(cards.a) && hidden(cards.b) && hidden(cards.c));
+  const builtinSubs = categoryRoot.querySelectorAll("button[data-pi-subfilter]");
+  const builtinSubText = builtinSubs.map((b) => b.textContent).join("|");
+  check("subfilter counts follow the builtin source",
+    builtinSubText === "All plugins1|Enabled1|Disabled0");
+  const builtinSubFor = (kind) => builtinSubs.find((b) => b.dataset.piSubfilter === kind);
+  builtinSubFor("enabled").click();
+  check("enabled built-in plugin passes the Enabled filter", !hidden(cards.x));
+  builtinSubFor("disabled").click();
+  check("enabled built-in filtered out under Disabled", hidden(cards.x));
+  builtinSubFor("all").click();
+
+  // --- URL-driven activation (reload / back-forward) --------------------------
+  installedBtn.click(); // off, back to builtin
+  locationStub.search = "?source=installed";
+  await pump();
+  check("?source=installed URL activates the filter", installedBtn.classList.contains("active"));
+  check("URL activation keeps the builtin source scope", hidden(cards.a) && !hidden(cards.x));
+
+  // --- deactivate by click ----------------------------------------------------
+  installedBtn.click();
+  check("button deactivates", !installedBtn.classList.contains("active"));
+  check("previous source restored in URL",
+    new URLSearchParams(locationStub.search).get("source") === "builtin");
+  check("all cards visible again",
+    !hidden(cards.a) && !hidden(cards.b) && !hidden(cards.c) && !hidden(cards.x));
+
+  if (failures.length) {
+    console.log("FAILURES (" + failures.length + "):");
+    failures.forEach((f) => console.log("  - " + f));
+    process.exit(1);
+  }
+  console.log("all checks passed");
+})().catch((e) => { console.log("SCRIPT ERROR", e); process.exit(1); });
 NODE
 status=$?
-exit "$status"
+echo "(exit $status)"
+exit $status
