@@ -45,6 +45,10 @@
 .card-install.pi-card-update { color: var(--accent, #ffcead); }
 .card-install.pi-card-update:hover { color: var(--accent, #ffcead); background: var(--panel-2, rgba(127, 127, 127, 0.12)); }
 .card-install.pi-card-button:disabled { opacity: 0.55; cursor: default; }
+.pi-filter-hidden { display: none !important; }
+/* The site's category chips are flex; the count span carries its own
+ * 6px gap, the leading icon needs its own. */
+.category-button .pi-icon { margin-right: 6px; }
 `;
 
 
@@ -326,6 +330,9 @@
         if (installed) copy.remove();
         setRibbon(card, update ? "update" : installed ? "installed" : null);
       }
+
+      ensureInstalledChip();
+      applyInstalledFilter();
     } catch (_e) {
       pluginsById = null;
     } finally {
@@ -402,6 +409,7 @@
     syncing = true;
     try {
       if (await refreshStatuses()) await syncRendered();
+      ensureInstalledChip();
     } finally {
       syncing = false;
     }
@@ -414,10 +422,116 @@
     });
   }
 
+  // ---- "Installed" filter chip ---------------------------------------------
+  // A chip appended after the marketplace's own category chips in
+  // #category-filters (the MutationObserver re-runs the scan after every
+  // grid re-render, so it is re-appended when the page rebuilds the bar).
+  // While active, every card not installed on this machine is hidden, and
+  // the site's own "show all" mode is switched on by clicking its browse-all
+  // button (its dock button clicked to hand control back) so installed
+  // plugins from every page show at once. Built-in plugins count as
+  // installed - they ship with Omarchy and can only be disabled, never
+  // uninstalled - and keep the site's own card treatment: the extension
+  // never puts an uninstall button on them.
+  let installedFilter = false;
+  let showAllByFilter = false;
+
+  // Synchronous twin of isInstalled() for grid-wide filtering and counts.
+  // shortcut: on hosts without the batch status snapshot, the legacy
+  // per-card probes only know the cards the scan has resolved, so the
+  // count can lag there.
+  function pluginIsInstalled(plugin, pluginId) {
+    if (plugin && plugin.builtIn) return true;
+    if (statuses) {
+      const status = statuses.get(pluginId);
+      return Boolean(status && status.installed);
+    }
+    return Boolean(legacyStatuses.get(pluginId));
+  }
+
+  // Scope the count to the source list the chip sits beside, like the
+  // marketplace's own chips count per source.
+  function installedCount() {
+    const active = document.querySelector("#source-filters button.active");
+    const source = active ? active.dataset.source : "community";
+    let total = 0;
+    for (const plugin of pluginsById.values()) {
+      if ((plugin.sourceType || "community") !== source) continue;
+      if (pluginIsInstalled(plugin, plugin.id)) total += 1;
+    }
+    return total;
+  }
+
+  function applyInstalledFilter() {
+    if (!pluginsById) return;
+    for (const card of document.querySelectorAll(
+      "#plugin-grid article[data-card-plugin], #split-grid [data-split-plugin]"
+    )) {
+      const id = card.dataset.cardPlugin || card.dataset.splitPlugin;
+      const hide = installedFilter && !pluginIsInstalled(pluginsById.get(id), id);
+      card.classList.toggle("pi-filter-hidden", hide);
+    }
+  }
+
+  function setInstalledFilter(on) {
+    installedFilter = on;
+    const toggle = document.getElementById("catalog-view-toggle");
+    const dock = document.getElementById("catalog-view-dock");
+    if (on) {
+      // A hidden toggle means browse-all is already on (or split view);
+      // every card is then already in the DOM.
+      if (toggle && !toggle.hidden) {
+        showAllByFilter = true;
+        document.getElementById("catalog-view-button").click();
+      }
+    } else if (showAllByFilter) {
+      showAllByFilter = false;
+      if (dock && !dock.hidden) document.getElementById("catalog-view-dock-button").click();
+    }
+    applyInstalledFilter();
+  }
+
+  function ensureInstalledChip() {
+    const root = document.getElementById("category-filters");
+    if (!root || !pluginsById) return;
+    let chip = root.querySelector("button[data-pi-installed-filter]");
+    if (!chip) {
+      chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "category-button";
+      chip.dataset.piInstalledFilter = "1";
+      // The install button's puzzle icon, then the label, then the count
+      // span the site's .category-button styles render as its badge.
+      const icon = document.createElement("span");
+      icon.className = "pi-icon pi-icon-install";
+      icon.setAttribute("aria-hidden", "true");
+      const label = document.createElement("span");
+      label.textContent = "Installed";
+      chip.append(icon, label, document.createElement("span"));
+      chip.addEventListener("click", () => {
+        setInstalledFilter(!installedFilter);
+        ensureInstalledChip(); // reflect active/aria before the next scan tick
+      });
+      root.append(chip);
+    }
+    chip.classList.toggle("active", installedFilter);
+    chip.setAttribute("aria-pressed", String(installedFilter));
+    chip.lastElementChild.textContent = String(installedCount());
+  }
+
   async function init() {
     // Buttons only ever exist on machines that can act on them.
     if (!(await pingHost())) return;
     injectStyles("pi-catalog-styles", STYLES);
+    const clearButton = document.getElementById("clear-filters");
+    if (clearButton) {
+      // The site's Reset button clears its own filters; the Installed chip
+      // rides along (the site re-renders the grid on its click either way).
+      clearButton.addEventListener("click", () => {
+        if (installedFilter) setInstalledFilter(false);
+        ensureInstalledChip();
+      });
+    }
     await refreshStatuses();
     await scan();
     if (document.body) {
