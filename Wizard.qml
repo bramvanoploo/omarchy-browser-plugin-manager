@@ -1666,6 +1666,12 @@ Item {
       kind: "update",
       ids: rows.map(function (r) { return String(r.id) }),
       names: rows.map(function (r) { return String(r.name) }),
+      // Pin each row to the commit it was showing ("id:sha"): the bar
+      // refuses the whole row if a re-poll moved that candidate while this
+      // confirmation was open.
+      specs: rows.map(function (r) {
+        return String(r.id) + ":" + String(r.to_sha || "")
+      }),
       text: text
     }
     root.stage = "settings-confirm"
@@ -1691,7 +1697,10 @@ Item {
     if (ids.length === 0) return
     root.writeSettingsCmd(c.kind === "uninstall"
       ? { action: "run_uninstall", ids: ids }
-      : { action: "run_update", ids: ids })
+      : { action: "run_update", ids: ids,
+          specs: (c.specs || []).map(String).filter(function (s) {
+            return s.indexOf(":") !== 0
+          }) })
     root.runningAction = c.kind === "uninstall" ? "uninstall" : "update"
     root.runningName = c.names && c.names.length === 1
       ? String(c.names[0]) : ids.length + " plugins"
@@ -2926,6 +2935,7 @@ Item {
                                   name: String(pluginCard.safeRow.name || pluginCard.safeRow.id || ""),
                                   from: String(pluginCard.safeRow.installed || pluginCard.safeRow.version || ""),
                                   to: String(pluginCard.safeRow.latest || pluginCard.safeRow.version || ""),
+                                  to_sha: String(pluginCard.safeRow.to_sha || ""),
                                   verified: pluginCard.safeRow.verified === true
                                 }])
                               }

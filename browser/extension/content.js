@@ -220,15 +220,9 @@
   // the wizard, it can be reopened without reloading the page; when confirmed,
   // the state-sync poll rebuilds the buttons as soon as the live state changes.
   //
-  // A one-click install is the intent behind copying the install command, so
-  // the page's own copy button is clicked too: its listener writes the command
-  // to the clipboard and registers the "copies" engagement event. The dispatch
-  // must stay synchronous inside the user gesture: the site's clipboard write
-  // needs the transient activation. The site dedupes copies per session.
-  function registerSiteCopy() {
-    const copy = document.querySelector("#detail-content [data-install-copy]");
-    if (copy) copy.click();
-  }
+  // The install click never auto-clicks the site's Copy button: a cancelled
+  // wizard would still have left the command on the clipboard. Copying is the
+  // site's own visible button's job - an explicit action the user takes.
 
   // The host answers action failures with machine-readable reasons; map the
   // stable ones to human text (unknown reasons ride through verbatim).
@@ -288,7 +282,6 @@
       busy = true;
       button.disabled = true;
       const action = typeof type === "function" ? type() : type;
-      if (action === "install") registerSiteCopy();
       try {
         const response = await talkToHost({
           type: action,

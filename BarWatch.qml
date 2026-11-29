@@ -672,6 +672,10 @@ Panel {
       return {
         id: String(p.id), name: String(p.name || p.id),
         from: String(p.installed || ""), to: String(p.latest || ""),
+        // The exact commit this row was fetched at: the wizard's update
+        // confirmation pins it (see applySettingsCmd "run_update"), so a
+        // re-poll can never swap the commit behind an open confirmation.
+        to_sha: String(p.remote || ""),
         verified: p.verified === true
       }
     })
@@ -783,6 +787,9 @@ Panel {
           installed: ver,
           version: ver,
           latest: up ? String(up.latest || "") : "",
+          // Commit the candidate was fetched at (same pin as the update
+          // lists above; empty when the poll saw no sha).
+          to_sha: up ? String(up.remote || "") : "",
           verified: up ? up.verified === true : false,
           // updatable = actionable under the current verification setting
           // (what run_update acts on); updateAvailable = an update exists
@@ -970,7 +977,9 @@ Panel {
   // closed, a previous session's clicks) is ignored, so stale lines can
   // never replay settings writes. run_update re-derives the worker specs
   // from the live eligible list by id, so a stale panel can never update
-  // a plugin the current poll no longer offers.
+  // a plugin the current poll no longer offers, and it refuses a row whose
+  // pinned commit no longer matches the live candidate, so a re-poll can
+  // never swap the commit behind an open confirmation.
   function dispatchSettingsCmd(raw) {
     var lines = String(raw || "").split("\n")
     var handled = false
@@ -1028,23 +1037,54 @@ Panel {
     } else if (action === "open_store") {
       root.openStore(String(cmd.url || ""), String(cmd.bin || ""))
     } else if (action === "run_update") {
-      var ids = (cmd.ids || []).map(String)
-      var list = root.eligibleUpdates().filter(function (p) {
-        return ids.indexOf(String(p.id)) !== -1
+      // The wizard pins every confirmed row to the exact commit it showed
+      // ("id:sha" from the snapshot it rendered). A candidate whose commit
+      // moved while the confirmation was open is refused, never silently
+      // swapped: the user confirmed one commit, so only that one may run
+      // (the worker fast-forwards to exactly the sha it is given).
+      var pinned = {}
+      var ids = (cmd.specs || []).map(String).filter(function (s) {
+        return s !== ""
+      }).map(function (s) {
+        var i = s.indexOf(":")
+        var id = i === -1 ? s : s.slice(0, i)
+        pinned[id] = i === -1 ? "" : s.slice(i + 1)
+        return id
       })
+      // Older command (ids only, no pin): same resolution, nothing to refuse.
+      if (ids.length === 0) ids = (cmd.ids || []).map(String)
+      var eligible = root.eligibleUpdates()
+      var list = []
+      var refused = []
+      var moved = []
+      ids.forEach(function (pid) {
+        var cur
+        eligible.forEach(function (p) {
+          if (String(p.id) === pid) cur = p
+        })
+        if (!cur) {
+          refused.push(pid)
+          return
+        }
+        if (pinned[pid] && pinned[pid] !== String(cur.remote || "")) {
+          moved.push(pid)
+          return
+        }
+        list.push(cur)
+      })
+      if (moved.length > 0)
+        root.notify("Update not applied",
+          moved.join(", ") + ": upstream published a newer commit while"
+          + " that confirmation was open. Re-open the update list to review"
+          + " the new candidate before applying it.")
       // A row the verification opt-in currently refuses (an unverified
       // update with the setting off) can still reach the panel's lists and
       // its per-row Update button: say so instead of swallowing the click.
-      if (list.length < ids.length) {
-        var refused = ids.filter(function (pid) {
-          return !list.some(function (p) { return String(p.id) === pid })
-        })
-        if (refused.length > 0 && list.length === 0)
-          root.notify("Update not applied",
-            refused.join(", ") + ": unverified update, and "
-            + "\"Update to unverified versions\" is off. Enable it in the "
-            + "plugBrug settings tab to apply it.")
-      }
+      if (refused.length > 0 && list.length === 0)
+        root.notify("Update not applied",
+          refused.join(", ") + ": unverified update, and "
+          + "\"Update to unverified versions\" is off. Enable it in the "
+          + "plugBrug settings tab to apply it.")
       if (list.length > 0) root.startUpdate(root.updateSpecs(list))
     } else if (action === "run_uninstall") {
       // Re-check the id grammar before handing argv to the worker (the
