@@ -18,7 +18,9 @@
 #   - a source click by the site itself (URL rewrite + re-rendered source
 #     buttons) turns the filter off, and a ?source=installed URL (reload or
 #     back/forward) turns it on;
-#   - built-in plugins never get an uninstall button.
+#   - built-in plugins never get an uninstall button;
+#   - clicking an Install button never clicks the card's site copy button
+#     (SECURITY.md: no implicit clipboard writes).
 #
 # Usage: test/installed-filter.sh   (exit 0 = all checks pass)
 set -u
@@ -452,6 +454,18 @@ new vm.Script(source, { filename: "catalog.js" }).runInContext(context);
       registry.get("article[data-card-plugin]").push(node);
     }
   };
+
+  // --- install clicks never touch the clipboard -------------------------------
+  // SECURITY.md invariant 8: a cancelled wizard must not leave the install
+  // command on the clipboard, so the extension button must never auto-click
+  // the card's site copy button. The old bug fired this listener during the
+  // install click.
+  const copyBtnB = cards.b.children.find((n) => n.dataset && "copyCommand" in n.dataset);
+  let copyClicks = 0;
+  copyBtnB.addEventListener("click", () => copyClicks++);
+  findButton(cards.b, "install").click();
+  await settle();
+  check("install click never clicks the site copy button", copyClicks === 0);
 
   // --- activate by click (from the community view) ----------------------------
   installedBtn.click();
