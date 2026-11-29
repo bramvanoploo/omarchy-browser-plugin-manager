@@ -109,16 +109,9 @@ button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 
   // be reopened without refreshing the page; when confirmed, the state-sync
   // poll swaps the button as soon as the live state changes.
   //
-  // Install clicks also click the card's own copy button (our button is
-  // inserted directly before it), so the page copies the command and
-  // registers the "copies" engagement event. The synchronous dispatch inside
-  // the user gesture keeps the activation the site's clipboard write needs.
-  // The site dedupes copies per session.
-  function registerSiteCopy(button) {
-    const copy = button.nextElementSibling;
-    if (copy && copy.matches("button[data-copy-command]")) copy.click();
-  }
-
+  // The install click never auto-clicks the card's copy button: a cancelled
+  // wizard would still have left the command on the clipboard. Copying stays
+  // the page's own button's job - an explicit action the user takes.
   function wireCardAction(button, plugin) {
     let busy = false;
     button.addEventListener("click", async (event) => {
@@ -130,7 +123,6 @@ button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 
       busy = true;
       const type = button.dataset.piState;
       button.disabled = true;
-      if (type === "install") registerSiteCopy(button);
       try {
         const response = await talkToHost({
           type,
