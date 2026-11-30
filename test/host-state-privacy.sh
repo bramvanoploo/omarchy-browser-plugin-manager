@@ -21,22 +21,12 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST="$REPO_ROOT/bin/omarchy-plugin-install-host"
 [[ -f $HOST ]] || { echo "host script not found: $HOST"; exit 1; }
 
-TESTHOME=$(mktemp -d)
-trap 'rm -rf "$TESTHOME"' EXIT
-export HOME="$TESTHOME"
-export XDG_STATE_HOME="$TESTHOME/.local/state"
+source "$REPO_ROOT/test/lib.sh"
+init_test_home
+setup_shims
 STATE_DIR="$XDG_STATE_HOME/omarchy/bramvanoploo.omarchy-browser-plugin-manager"
 TABS_FILE="$STATE_DIR/browser-tabs.json"
 
-FAILURES=0
-check() { # check <label> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    echo "ok   $1"
-  else
-    echo "FAIL $1: expected [$2] got [$3]"
-    FAILURES=$((FAILURES + 1))
-  fi
-}
 perms() { stat -c '%a' "$1" 2>/dev/null || echo missing; }
 
 # Source the host library once (functions only; main() does not run).
@@ -58,22 +48,30 @@ set +e
 )
 
 # --- heartbeat writes: validation, dedupe, argv-hostile URL -----------------
-# Live argv sampler: /proc is polled continuously while the heartbeats run,
-# so a URL leaking into any short-lived child's argv (jq, printf, cat) is
-# caught. Canary string is unique to this harness.
+# Live argv sampler: /proc is polled continuously while the heartbeats and host
+# actions run, ensuring the sampling overlaps active execution rather than an
+# idle window. Canary string is unique to this harness.
 CANARY='plugins.omarchy.org/plugin.html?id=argvcanary'
 SAMPLE="$TESTHOME/argv-hits"
 : > "$SAMPLE"
+touch "$TESTHOME/sampling-active"
 (
-  for _ in $(seq 1 300); do
+  while [[ -f "$TESTHOME/sampling-active" ]]; do
     for p in $(pgrep -f -- "$CANARY" 2>/dev/null); do
-      [[ "$p" == "$$" ]] && continue
+      [[ "$p" == "$$" || "$p" == "$BASHPID" ]] && continue
       echo hit >> "$SAMPLE"
     done
-    sleep 0.02
+    sleep 0.002
   done
 ) &
 sampler=$!
+
+# Hold the host on a slow catalog fetch while running visits with the canary URL
+# so sampling overlaps active host execution:
+printf '[]' > "$TESTHOME/catalog.json"
+FIX_SLOW=0.08 FIX_CATALOG="$TESTHOME/catalog.json" \
+  validate_action "{\"id\":\"acme.weather\",\"repo\":\"https://github.com/acme/weather\",\"canary\":\"$CANARY\"}" install >/dev/null 2>&1 &
+slow_host_pid=$!
 
 record_visit '{"type":"visit","source":"firefox","key":"k1","url":"https://plugins.omarchy.org/plugin.html?id=argvcanary&x=--arg foo","active":true}' >/dev/null
 record_visit '{"type":"visit","source":"chromium","key":"k2","url":"https://plugins.omarchy.org/","active":false}' >/dev/null
@@ -82,10 +80,38 @@ record_visit '{"type":"visit","source":"firefox","key":"k4","url":"https://plugi
 record_visit '{"type":"visit","source":"chromium","key":"k5","url":"https://plugins.omarchy.org/","active":false}' >/dev/null
 record_visit '{"type":"visit","source":"firefox","key":"k1","url":"https://plugins.omarchy.org/plugin.html?id=argvcanary&x=--arg foo","active":true}' >/dev/null
 
-# sample the sampler's steady-state self-match noise baseline: it matches
-# only transient pgrep helpers, which never carry the canary's URL data.
+wait "$slow_host_pid" 2>/dev/null
+rm -f "$TESTHOME/sampling-active"
+wait "$sampler" 2>/dev/null
+
 check "heartbeat URL never appears in child argv" 0 "$(grep -c . "$SAMPLE")"
-kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+
+# Positive control: assert the sampler CAN detect a known argv secret when one
+# is deliberately introduced, so a broken sampler fails loudly.
+POS_SECRET="positive_control_canary_secret_$$"
+POS_SAMPLE="$TESTHOME/argv-pos-hits"
+: > "$POS_SAMPLE"
+(
+  for _ in $(seq 1 100); do
+    for p in $(pgrep -f -- "$POS_SECRET" 2>/dev/null); do
+      [[ "$p" == "$$" || "$p" == "$BASHPID" ]] && continue
+      echo hit >> "$POS_SAMPLE"
+    done
+    [[ -s "$POS_SAMPLE" ]] && break
+    sleep 0.005
+  done
+) &
+pos_sampler=$!
+( exec -a "leak-$POS_SECRET" sleep 0.2 ) &
+leak_pid=$!
+while kill -0 "$leak_pid" 2>/dev/null; do
+  [[ -s "$POS_SAMPLE" ]] && break
+  sleep 0.005
+done
+kill "$leak_pid" 2>/dev/null; wait "$leak_pid" 2>/dev/null
+wait "$pos_sampler" 2>/dev/null
+check "sampler positive control detects leaked argv" "true" \
+  "$([[ $(grep -c . "$POS_SAMPLE") -gt 0 ]] && echo true || echo false)"
 
 record_visit '{"type":"visit","source":"firefox","key":"k3"}' >/dev/null 2>&1
 check "url-less visit rejected (rc)" 1 $?
@@ -177,9 +203,4 @@ check "corrupt update cache age stays positive numeric" "true" "$([[ $(update_ca
 rm -f "$SETTINGS_FILE"
 check "missing settings defaults allowUnverified false" "false" "$(allow_unverified_setting)"
 
-echo
-if (( FAILURES > 0 )); then
-  echo "$FAILURES check(s) failed"
-  exit 1
-fi
-echo "all checks passed"
+check_tally

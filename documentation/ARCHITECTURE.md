@@ -19,14 +19,28 @@ Actions run in a detached worker process; while one runs, the wizard shows a
 running card (animated globe) that stays up until the worker exits — the
 worker publishes a marker file that the panel polls, so the card survives a
 shell reload (the manager's own install/update included). Confirmation cards
-never show the globe. Escape closes any card; the primary action is always
-the rightmost button.
+never show the globe. Escape closes any card; on the wizard's cards the
+primary action is always the rightmost button. The bar widget's popup and
+the panel's plugin rows break that pattern deliberately: their action row
+ends with the icon-only Uninstall (trash) at the right end, so a one-line
+row keeps its text buttons readable.
 
 Once a plugin is installed, the page swaps Install for **Enable/Disable** and
 **Uninstall** buttons (state read live from the host, never from the page).
-Every action ends in a desktop notification — no completion dialog. On the
+Every action ends in a desktop notification, and the wizard card shows a
+one-line completion summary for a beat before it closes (the close is
+driven by that animation, not a Timer, because an idle panel window
+renders no frames) — still no completion dialog. On the
 catalog page, each card gains an icon-only Install/Uninstall button beside
-its "Copy install command" button; "Manual" badges are never touched.
+its "Copy install command" button; the site's own "Manual" and "Preview
+only" badges are never removed, but an installed plugin whose row sits
+behind origin gains an "UPDATE" corner ribbon and an up-to-date installed
+plugin an "INSTALLED" one. The extension adds an **Installed** source
+button to the catalog's source filter bar (beside the site's Built-in
+button): it hides not-installed cards and swaps the category chips for All
+plugins / Enabled / Disabled subfilters; the view survives reloads via a
+`source` URL parameter, and category filtering resumes when the view is
+switched off.
 
 **Bar-icon watcher mode**: while a plugin page is the active tab of a
 *focused* browser window, the extension renews a beacon with the local host
@@ -37,8 +51,10 @@ right away, while switching to another application stamps the record
 focusing the browser again lights the icon immediately. Pages for plugins
 that are *not* installable from the browser (no install command, built-in,
 failed upstream check) light the icon too when the plugin is installed on
-this machine, so its panel (update/uninstall/move icon) is reachable; no
-page buttons appear there. Left click opens a dropdown with that plugin's
+this machine, so its panel (update/uninstall/move icon) is reachable; there
+the extension mounts the same installed-state Manage group (Position for
+bar widgets, Enable/Disable, Update or Uninstall) in the tag row instead of
+beside a Copy button, driven by the same live host state. Left click opens a dropdown with that plugin's
 header (the wizard panel's header pattern: glyph, name, version pill, status
 line) and buttons to **Install**, **Update**, **Uninstall**, and move its
 bar icon: the move row is a grid over the shell's live bar-section list —
@@ -46,10 +62,14 @@ the same options as the wizard's placement step — with the section the icon
 currently sits in marked "(active)". Install, Update, and Uninstall summon
 the same wizard — the beacon is a display hint, the wizard re-validates and
 asks for confirmation; moving the icon is plain layout config, so it runs
-`omarchy bar move` directly.
+`omarchy bar move` directly (with `omarchy bar put`, and for an already
+enabled plugin `omarchy plugin enable --section`, as re-placement
+fallbacks — a failed move never silently enables a disabled plugin).
 
 Right click opens the settings wizard panel (the same system-panel card as
-the install wizard: fixed header/footer, content-fit height, Escape closes):
+the install wizard: fixed header/footer, Escape closes; the settings stage
+is a fixed-size card, shrunk only on smaller screens, while the wizard
+stages hug their content):
 a plugin-update poll every **10m / 30m / 1h / 5h / Daily** with a refresh
 button to check
 immediately, an **Update N plugins now** button (shown only while updates
@@ -64,9 +84,10 @@ corner (accent when the updates are updatable, muted when held back by the
 verified-only setting; hidden at 0), and a poll that finds new updates sends
 a notification offering them. Settings persist to `settings.json` in the
 plugin's state directory.
-Each updatable-plugin row carries two compact icon buttons: an
-**uninstall** (trash) button, tooltip "Uninstall", left of the **update**
-(level-up) button. Both arm the confirmation card over the panel before
+Each updatable-plugin row carries its actions right-aligned in one row: the
+**update** button (level-up, in an accent ring) first, then the Position or
+Open button, then the icon-only **uninstall** (trash) button, tooltip
+"Uninstall". Both arm the confirmation card over the panel before
 anything runs: uninstall states exactly what `omarchy plugin remove --yes`
 does (folder deleted — a symlinked dev folder is only unlinked, plugin
 unloaded from the shell, bar icon dropped, reinstallable from the catalog)
@@ -115,39 +136,63 @@ browser (extension)  ->  native messaging host  ->  shell IPC  ->  wizard overla
                                                         confirm first, notify when done
 ```
 
-- **`browser/extension/`** — MV3 WebExtension for Chrome, Chromium, Brave
-  (Firefox-compatible MV3; the source manifest carries no Chrome-only
+- **`browser/extension/`** — MV3 WebExtension for Chrome-family browsers
+  (Chrome, Chromium, Brave, Edge, Vivaldi, Opera; Firefox-compatible MV3 —
+  the source manifest carries no Chrome-only
   `"key"` — Firefox flags it and the CWS dashboard rejects it). Buttons are
   injected on `plugin.html?id=...` (button groups) and the catalog
-  `index.html` (icon-only button) only when the marketplace's own rule
-  passes (`installAvailable && upstreamCheckStatus !== "failed" &&
-  installCommand`) **and** a ping to the local host succeeds; the button set
+  `index.html` (icon-only button plus the Installed source view) only when
+  a ping to the local host succeeds; on installable pages also only when
+  the marketplace's own rule passes (`installAvailable &&
+  upstreamCheckStatus !== "failed" && installCommand`). The button set
   then follows the host's live `status` report (`omarchy plugin list
-  --json`). Manual-setup pages and machines without this plugin show no
+  --json`). Manual-setup pages (not installable from the browser) get the
+  passive installed-state group in the tag row when the plugin is
+  installed on this machine; machines without this plugin show no
   buttons — the site renders untouched.
   While the plugin page is the visible tab, a `watch` beacon is renewed
   every 5s (`watch` with `"paused":true` on window blur, `unwatch` on
   leave).
 - **`bin/omarchy-plugin-install-host`** — native messaging host: `ping`,
   `status`, `status_all` (batch for the catalog page), `install`,
-  `uninstall`, `enable`, `disable`. Each action is re-validated against a
-  **fresh** `catalog.json` fetch (id, repo match) and live local state
-  (`not-installed`, `already-enabled`, `already-disabled`,
-  `already-installed`). It summons the wizard and never installs anything.
+  `uninstall`, `enable`, `disable`, `update`, `placement`, `watch`,
+  `unwatch`, `visit`, `unvisit`, `seen`, `updates`. Each install/update/
+  toggle action is re-validated against a **fresh** `catalog.json` fetch
+  (id, repo match) and live local state (`not-installed`,
+  `already-enabled`, `already-disabled`, `already-installed`); `placement`
+  is the one exception — layout config, not an install, so it validates
+  against local state only and the Position button keeps working when the
+  catalog is unreachable. It summons the wizard and never installs
+  anything.
   `watch` is format-checked only and records the page in
   `browser-watch.json` (state dir); a `"paused":true` watch stamps an
   existing same-id record paused, `unwatch` and host exit remove it.
 - **`bin/plugin-installer-setup`** — registers the native host manifest for
-  Chrome, Chromium, Brave, and Firefox; `--uninstall` unregisters. The
+  Chrome, Chromium, Brave, Edge, Vivaldi, Opera, and Firefox;
+  `--uninstall` unregisters. The
   shell plugin runs it automatically on every shell start (idempotent) and
   unregisters at uninstall.
+- **`browser/store/bin/`** — maintainer-only release tooling, never shipped
+  inside the plugin: `package` (staged copies of the extension for the two
+  stores, with the per-store manifest rewrites), `sign` (AMO signing),
+  `publish-firefox` / `publish-chrome` (upload), and
+  `check-chrome-credentials`. They share `store-lib`: slug derivation, the
+  staged-manifest rewrites, the pinned `web-ext` lookup, the Chrome Web
+  Store token mint, and the `store.env` permission guard. Credentials live
+  only in `~/.config/plugbrug/store.env` (outside the repo, mode 600,
+  enforced rather than assumed) and never in command arguments.
 - **`Wizard.qml` + `manifest.json`** — the shell overlay plugin
   (`bramvanoploo.omarchy-browser-plugin-manager`). Re-fetches catalog + repo
   manifest (the payload is never trusted for display), re-checks local
   state for destructive/toggle/update flows, and drives install / enable /
   disable / remove / update via the official `omarchy plugin` CLI; its own
-  uninstall runs detached (unregistering the host first). The card fits its
-  content height; the running stage polls the worker marker files under the
+  uninstall runs detached (unregistering the host first). Its buttons and
+  toggles carry `Accessible` roles and names (an icon-only button announces
+  its tooltip), its spinning and shimmer animations stop under
+  `Style.reduceMotion`, and destructive wording (uninstall counts and
+  buttons) uses an urgent text tone. The wizard stages
+  hug their content height; the settings stage is a fixed-size card
+  (905x638, shrunk only when the panel is smaller). The running stage polls the worker marker files under the
   state dir's `in-progress/` and closes when none is fresh, so the card
   reappears after a shell reload. The settings stage renders the panel
   content (toggles, update lists, poll interval, store links) and exchanges
@@ -162,4 +207,5 @@ browser (extension)  ->  native messaging host  ->  shell IPC  ->  wizard overla
   through the wizard with the beacon’s id/repo/name as hint only. It
   consumes the settings command log (deduped by sequence id) and owns the
   settings open-session token; the move-icon row and the wizard's placement
-  step share the shell's live section list (`Util.barSections`).
+  step share the shell's live section list (`Util.barSections`); its
+  spinner and the update-list shimmer stop under `Style.reduceMotion`.

@@ -52,7 +52,14 @@ reason() {
   esac
 }
 
-bin_dir=$(mktemp -d)
+# An empty mktemp result (set -u only, no -e) would put a bare "" at the front
+# of PATH, which means "search the current directory", and write the rescan
+# shim to /omarchy-shell. Fail closed instead.
+bin_dir=$(mktemp -d) || true
+if [ -z "${bin_dir:-}" ] || [ ! -d "$bin_dir" ]; then
+  notify "Plugin update failed" "Could not create a temporary directory."
+  exit 1
+fi
 printf '%s\n' '#!/bin/bash' '[ "${1:-}" = shell ] && [ "${2:-}" = rescanPlugins ] && exit 0' "exec $(printf '%q' "$real_shell") \"\$@\"" > "$bin_dir/omarchy-shell"
 chmod +x "$bin_dir/omarchy-shell"
 export PATH="$bin_dir:$PATH"
@@ -60,7 +67,7 @@ ok=0; fail=0; failed=""
 while [ $# -gt 0 ]; do
   spec="$1"
   id="${spec%%:*}"; expected="${spec#*:}"
-  case "$id" in ''|[!a-z0-9]*|*[!a-z0-9.-]*|*..*|*:*) id="" ;; esac
+  valid_plugin_id "$id" || id=""
   # A spec carrying a pin must pin to a full 40 hex sha; an unpinned spec
   # carries an empty sha. A present-but-invalid sha is a violation and
   # never falls through to the unverified CLI path (fail closed).

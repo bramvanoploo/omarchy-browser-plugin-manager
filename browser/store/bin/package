@@ -27,6 +27,8 @@ BIN_DIR="$(dirname -- "$SCRIPT_PATH")"
 REPO_DIR="$(dirname -- "$(dirname -- "$(dirname -- "$BIN_DIR")")")"
 EXT_DIR="$REPO_DIR/browser/extension"
 DIST_DIR="$REPO_DIR/dist"
+# shellcheck disable=SC1091
+source "$BIN_DIR/store-lib"
 
 # The two manifests must declare the same version. Packaging used to rewrite
 # the extension manifest to match the root one mid-build; that mutated tracked
@@ -42,8 +44,7 @@ if [[ -f "$ROOT_MANIFEST" ]]; then
 fi
 
 VERSION="$(jq -r .version "$EXT_DIR/manifest.json")"
-NAME="$(jq -r .name "$EXT_DIR/manifest.json" | tr '[:upper:]' '[:lower:]' \
-  | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-\{1,\}//; s/-\{1,\}$//')"
+NAME="$(ext_slug "$EXT_DIR/manifest.json")"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -67,8 +68,7 @@ rm -f "$DIST_DIR/$NAME-$VERSION.xpi" \
 mkdir -p "$STAGE/xpi"
 cp -r "$EXT_DIR/." "$STAGE/xpi/"
 rm -f "$STAGE/xpi/.amo-upload-uuid"
-jq '.background = {scripts: ["background.js"]}' "$STAGE/xpi/manifest.json" > "$STAGE/xpi/manifest.json.tmp" \
-  && mv "$STAGE/xpi/manifest.json.tmp" "$STAGE/xpi/manifest.json"
+stage_xpi_manifest "$STAGE/xpi/manifest.json"
 # manifest.json first, no extra zip fields: Firefox signing-service layout.
 ( cd "$STAGE/xpi" && \
   zip -qX "$DIST_DIR/$NAME-$VERSION.xpi" manifest.json && \
@@ -83,10 +83,7 @@ jq '.background = {scripts: ["background.js"]}' "$STAGE/xpi/manifest.json" > "$S
 mkdir -p "$STAGE/listed"
 cp -r "$EXT_DIR/." "$STAGE/listed/"
 rm -f "$STAGE/listed/.amo-upload-uuid"
-jq '.background = {scripts: ["background.js"]}
-   | .browser_specific_settings.gecko.id = "omarchy-browser-plugin-manager@sudo-systems.com"' \
-   "$STAGE/listed/manifest.json" > "$STAGE/listed/manifest.json.tmp" \
-  && mv "$STAGE/listed/manifest.json.tmp" "$STAGE/listed/manifest.json"
+stage_listed_manifest "$STAGE/listed/manifest.json"
 ( cd "$STAGE/listed" && \
   zip -qX "$DIST_DIR/$NAME-$VERSION-listed.xpi" manifest.json && \
   zip -qrX "$DIST_DIR/$NAME-$VERSION-listed.xpi" . -x manifest.json )
@@ -114,8 +111,12 @@ jq 'del(.background.scripts)' "$STAGE/chrome/manifest.json" > "$STAGE/chrome/man
 STAMP="$(date -u +%Y%m%d)"
 STAGE_SRC="$STAGE/src/$NAME"
 mkdir -p "$STAGE_SRC"
-( cd "$REPO_DIR" && git ls-files -z | xargs -0 -I{} cp -a --parents {} "$STAGE_SRC"/ ) 2>/dev/null \
-  || cp -a "$REPO_DIR"/. "$STAGE_SRC"/
+# git's stderr stays visible: a partial ls-files/cp failure must be seen,
+# not silently papered over by the fallback. If the fallback fails too, die
+# loudly instead of shipping a half-staged source tree.
+( cd "$REPO_DIR" && git ls-files -z | xargs -0 -I{} cp -a --parents {} "$STAGE_SRC"/ ) \
+  || { cp -a "$REPO_DIR"/. "$STAGE_SRC"/ \
+       || { echo "Failed to stage the source tree (git file list and plain copy both failed)" >&2; exit 1; }; }
 rm -rf "$STAGE_SRC/.git" "$STAGE_SRC/dist" "$STAGE_SRC/.env"
 rm -f "$STAGE_SRC/browser/extension/.amo-upload-uuid"
 ( cd "$STAGE/src" && zip -qr "$DIST_DIR/$NAME-$VERSION-$STAMP.zip" . )

@@ -2,7 +2,8 @@
 // content.js (plugin detail pages) and catalog.js (index cards) share one
 // isolated world per page (the manifest lists util.js before each of them),
 // so the host relay, the marketplace installability mirror, the catalog
-// fetch and the icon/ribbon line-art CSS live here once instead of twice.
+// fetch and the icon/ribbon line-art (CSS plus the setRibbon banner it draws)
+// live here once instead of twice.
 // background.js does NOT load this file: it runs in the worker world and
 // has its own port-queue talkToHost.
 //
@@ -14,6 +15,8 @@
   "use strict";
 
   const api = typeof browser !== "undefined" ? browser : chrome;
+  const HOST_PING_TIMEOUT_MS = 2500;
+  const HOST_STATUS_TIMEOUT_MS = 4000;
   const HOST_ACTION_TIMEOUT_MS = 12000;
 
   function injectStyles(id, css) {
@@ -117,6 +120,42 @@
 `;
   injectStyles("pi-styles", ICON_CSS);
 
+  // Diagonal corner banner: kind is "update" (behind origin), "installed"
+  // (installed, up to date), or null to remove. A kind change swaps the
+  // banner in place (same corner box, different color and text); the
+  // position bookkeeping stays untouched.
+  function setRibbon(card, kind) {
+    if (!card) return;
+    const existing = card.querySelector(":scope > .pi-ribbon");
+    if (!kind) {
+      if (existing) existing.remove();
+      if (card.dataset.piRibbonPos) {
+        card.style.position = "";
+        delete card.dataset.piRibbonPos;
+      }
+      return;
+    }
+    const className = kind === "installed" ? "pi-ribbon pi-ribbon--stable" : "pi-ribbon";
+    const text = kind === "installed" ? "INSTALLED" : "UPDATE";
+    if (existing) {
+      if (existing.className !== className) existing.className = className;
+      const label = existing.firstElementChild;
+      if (label && label.textContent !== text) label.textContent = text;
+      return;
+    }
+    if (getComputedStyle(card).position === "static") {
+      card.style.position = "relative";
+      card.dataset.piRibbonPos = "1";
+    }
+    const ribbon = document.createElement("span");
+    ribbon.className = className;
+    ribbon.setAttribute("aria-hidden", "true");
+    const banner = document.createElement("span");
+    banner.textContent = text;
+    ribbon.append(banner);
+    card.append(ribbon);
+  }
+
   // Mirrors the marketplace's marketplaceInstallAvailable() in plugin.js —
   // the same rule on both the plugin pages and the catalog cards.
   function installable(plugin) {
@@ -166,5 +205,13 @@
     });
   }
 
-  window.PlugBrug = { api, talkToHost, installable, loadCatalog, injectStyles, HOST_ACTION_TIMEOUT_MS };
+  async function pingHost() {
+    const response = await talkToHost({ type: "ping" }, HOST_PING_TIMEOUT_MS);
+    return Boolean(response && response.ok);
+  }
+
+  window.PlugBrug = {
+    api, talkToHost, pingHost, installable, loadCatalog, injectStyles, setRibbon,
+    HOST_PING_TIMEOUT_MS, HOST_STATUS_TIMEOUT_MS, HOST_ACTION_TIMEOUT_MS,
+  };
 })();

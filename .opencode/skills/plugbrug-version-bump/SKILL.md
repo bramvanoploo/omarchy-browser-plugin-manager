@@ -29,9 +29,11 @@ no longer rewrites source.
    `manifest.json`; it rewrites `preview.png`.
 2. Run every suite; `workers-regression.sh` expects the NEW fallback string:
    `test/host-state-privacy.sh`, `test/plugin-installer-registration.sh`,
-   `test/update-apply.sh`, `test/update-detection.sh`,
-   `test/workers-regression.sh`, `test/host-action-validation.sh`,
-   `test/extension-guards.sh`.
+   `test/update-apply.sh`, `test/update-confirm-pin.sh`,
+   `test/update-detection.sh`, `test/workers-regression.sh`,
+   `test/host-action-validation.sh`, `test/extension-guards.sh`,
+   `test/installed-filter.sh`, `test/move-icon-fallback.sh`,
+   `test/plugin-page-swap.sh`.
 3. Commit the bump together with the regenerated `preview.png` in one commit
    (message convention: `chore(release): bump plugin and extension to X.Y.Z`).
 

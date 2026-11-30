@@ -25,7 +25,8 @@
 # Usage: test/installed-filter.sh   (exit 0 = all checks pass)
 set -u
 
-CATALOG_JS="${CATALOG_JS:-browser/extension/catalog.js}"
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+CATALOG_JS="${CATALOG_JS:-$REPO_ROOT/browser/extension/catalog.js}"
 
 EXTENSION_CATALOG_JS="$CATALOG_JS" node - <<'NODE'
 const fs = require("fs");
@@ -338,6 +339,30 @@ const PlugBrug = {
   ),
   loadCatalog: async () => ({ plugins: Object.values(catalog) }),
   injectStyles: () => {},
+  // util.js also owns the ping probe and the corner banner that catalog.js
+  // destructures. The banner is mirrored here rather than stubbed to nothing:
+  // a no-op would make the "no extension button or ribbon" checks below
+  // vacuously true. Selector kept to the class form this sandbox parses.
+  pingHost: async () => Boolean(await talkToHost({ type: "ping" })),
+  setRibbon: (card, kind) => {
+    if (!card) return;
+    const ribbon = card.children.find((n) => n.classList && n.classList.contains("pi-ribbon"));
+    if (!kind) {
+      if (ribbon) ribbon.remove();
+      return;
+    }
+    if (ribbon) return;
+    const created = document.createElement("span");
+    created.classList.add("pi-ribbon");
+    if (kind === "installed") created.classList.add("pi-ribbon--stable");
+    const banner = document.createElement("span");
+    banner.textContent = kind === "installed" ? "INSTALLED" : "UPDATE";
+    created.append(banner);
+    card.append(created);
+  },
+  HOST_PING_TIMEOUT_MS: 2500,
+  HOST_STATUS_TIMEOUT_MS: 4000,
+  HOST_ACTION_TIMEOUT_MS: 12000,
 };
 sandbox.PlugBrug = PlugBrug;
 

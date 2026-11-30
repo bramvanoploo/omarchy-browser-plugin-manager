@@ -25,14 +25,19 @@
 (() => {
   "use strict";
 
-  // Host relay, marketplace installability mirror, catalog fetch, style
-  // injector and the shared icon/ribbon line-art live in util.js, which the
-  // manifest loads before this script (same isolated world).
-  const { talkToHost, installable, loadCatalog, injectStyles } = window.PlugBrug;
-  const PLUGIN_ID = new URLSearchParams(window.location.search).get("id");
-  const HOST_PING_TIMEOUT_MS = 2500;
-  const HOST_STATUS_TIMEOUT_MS = 4000;
-  const HOST_ACTION_TIMEOUT_MS = 12000;
+  // Host relay (incl. ping), marketplace installability mirror, catalog fetch,
+  // style injector and the shared icon/ribbon line-art (CSS + setRibbon) live
+  // in util.js, which the manifest loads before this script (same isolated
+  // world).
+  const {
+    talkToHost, installable, loadCatalog, injectStyles, pingHost, setRibbon,
+    HOST_STATUS_TIMEOUT_MS, HOST_ACTION_TIMEOUT_MS,
+  } = window.PlugBrug;
+  // Re-readable: the marketplace can swap the id param client-side; the
+  // swapPluginId() path (popstate + the state poll) re-runs the pipeline
+  // on a real change - pushState navigation fires no popstate, so the
+  // poll is what follows in-page swaps.
+  let PLUGIN_ID = new URLSearchParams(window.location.search).get("id");
   const POLL_MS = 1000;
 
   let hostAvailable = false;
@@ -188,11 +193,6 @@
 }
 `;
 
-  async function pingHost() {
-    const response = await talkToHost({ type: "ping" }, HOST_PING_TIMEOUT_MS);
-    return Boolean(response && response.ok);
-  }
-
   // Icon + label + tooltip markup mirroring the marketplace Copy button
   // (13px CSS line-art icon, .control-tooltip hover box, aria-label).
   function makeButton(label, tooltip, extraClass, iconClass) {
@@ -313,42 +313,8 @@
   // extension never sees them). Clicking Update sends the action to the
   // host, which summons the desktop wizard in update mode: the wizard panel
   // is the confirmation gate (it shows the from/to versions and the
-  // verification status) and the running panel covers the work.
-
-  // Diagonal corner banner: kind is "update" (behind origin), "installed"
-  // (installed, up to date), or null to remove.  Kind changes swap the banner
-  // in place (same corner box, different color and text).
-  function setRibbon(card, kind) {
-    if (!card) return;
-    const existing = card.querySelector(":scope > .pi-ribbon");
-    if (!kind) {
-      if (existing) existing.remove();
-      if (card.dataset.piRibbonPos) {
-        card.style.position = "";
-        delete card.dataset.piRibbonPos;
-      }
-      return;
-    }
-    const className = kind === "installed" ? "pi-ribbon pi-ribbon--stable" : "pi-ribbon";
-    const text = kind === "update" ? "UPDATE" : "INSTALLED";
-    if (existing) {
-      if (existing.className !== className) existing.className = className;
-      const label = existing.firstElementChild;
-      if (label && label.textContent !== text) label.textContent = text;
-      return;
-    }
-    if (getComputedStyle(card).position === "static") {
-      card.style.position = "relative";
-      card.dataset.piRibbonPos = "1";
-    }
-    const ribbon = document.createElement("span");
-    ribbon.className = className;
-    ribbon.setAttribute("aria-hidden", "true");
-    const banner = document.createElement("span");
-    banner.textContent = text;
-    ribbon.append(banner);
-    card.append(ribbon);
-  }
+  // verification status) and the running panel covers the work. The shared
+  // banner DOM (setRibbon) and its CSS live in util.js.
 
   // The detail page's ribbon host: the big preview image (top-right corner,
   // where the site shows "Expand image"), falling back to the Copy button.
@@ -484,6 +450,9 @@
   let pollTimer = null;
   let polling = false;
   let lastState = null;
+  // The state-sync visibilitychange handler, kept by reference so the
+  // id-swap path can remove it instead of stacking one per navigation.
+  let stateVisibility = null;
 
   function remountButtons(plugin, state) {
     if (passiveMount) {
@@ -518,6 +487,19 @@
 
   async function syncOnce(plugin) {
     if (polling || document.hidden) return;
+    // The id moved without a popstate (a SPA pushState navigation): follow
+    // it here - this 1s poll is the only signal that path gives. Checked
+    // before the stale-closure guard below, or the still-live poll of the
+    // old plugin (its closure carries the old plugin object) would return
+    // on plugin.id and never notice the URL moved.
+    if (new URLSearchParams(window.location.search).get("id") !== PLUGIN_ID) {
+      swapPluginId();
+      return;
+    }
+    // plugin.id check: after a client-side id swap old poll/visibilitychange
+    // closures may still fire; they must never mount the previous plugin
+    // onto the new page.
+    if (plugin.id !== PLUGIN_ID) return;
     polling = true;
     try {
       const state = await talkToHost({ type: "status", id: PLUGIN_ID }, HOST_STATUS_TIMEOUT_MS);
@@ -537,9 +519,10 @@
   function startStateSync(plugin) {
     if (pollTimer) return;
     pollTimer = setInterval(() => syncOnce(plugin), POLL_MS);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) syncOnce(plugin);
-    });
+    // Named handler: the id-swap path removes it (same constraint as the
+    // beacon listeners) so per-navigation closures cannot pile up.
+    stateVisibility = () => { if (!document.hidden) syncOnce(plugin); };
+    document.addEventListener("visibilitychange", stateVisibility);
   }
 
   // Bar-icon watcher beacon: the plugin page is watched only while it is
@@ -689,7 +672,7 @@
           // resolved), and only wait via observer until the preview and
           // the tag row are there.
           const tryMountPassive = () => {
-            if (mounted) return true;
+            if (mounted || plugin.id !== PLUGIN_ID) return true;
             const preview = document.querySelector("#detail-content .detail-preview");
             const tags = document.querySelector(
               "#detail-content .plugin-detail-article > .plugin-tags");
@@ -719,7 +702,7 @@
     const target = document.querySelector("#detail-content");
     if (!target || mounted) return;
     const observer = new MutationObserver(() => {
-      if (mounted) {
+      if (mounted || plugin.id !== PLUGIN_ID) {
         observer.disconnect();
         return;
       }
@@ -731,6 +714,49 @@
     });
     observer.observe(target, { childList: true, subtree: true });
   }
+
+  // The marketplace can swap the id query param without a document reload,
+  // and the swap may come from history back/forward (popstate) or from an
+  // in-page pushState navigation, which fires no popstate at all. Either
+  // way the page must follow the id: otherwise the old plugin's buttons
+  // stay mounted AND the beacon keeps renewing the old watch record,
+  // lighting the bar icon for a plugin the user is not looking at. Drop the
+  // old plugin (the unwatch is id-scoped, so a bare id is enough) and
+  // re-run the mount pipeline. Called from the popstate listener and from
+  // the 1s state poll (the only signal the pushState path gives).
+  function swapPluginId() {
+    const next = new URLSearchParams(window.location.search).get("id");
+    if (next === PLUGIN_ID) return;
+    if (PLUGIN_ID) stopBeacon({ id: PLUGIN_ID });
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (stateVisibility) {
+      document.removeEventListener("visibilitychange", stateVisibility);
+      stateVisibility = null;
+    }
+    const group = document.querySelector(".pi-group");
+    if (group) {
+      // mountButtons moved the site's Copy button into the group; put it
+      // back on the page (like remountButtons) before dropping ours.
+      const copy = document.querySelector("#detail-content [data-install-copy]");
+      if (copy && group.contains(copy)) group.parentElement.insertBefore(copy, group);
+      group.remove();
+    }
+    setRibbon(detailRibbonTarget(), null);
+    mounted = false;
+    passiveMount = false;
+    // Clear the baseline: it describes the OLD plugin, and the mount paths
+    // mount with `lastState || state` - seeding the new page from it would
+    // show the previous plugin's buttons, and mountButtons would then
+    // store it as the new plugin's truth.
+    lastState = null;
+    PLUGIN_ID = next;
+    init();
+  }
+
+  window.addEventListener("popstate", swapPluginId);
 
   init();
 })();

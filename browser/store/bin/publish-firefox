@@ -31,6 +31,8 @@ SCRIPT_PATH="$(realpath "${BASH_SOURCE[0]}")"
 BIN_DIR="$(dirname -- "$SCRIPT_PATH")"
 REPO_DIR="$(dirname -- "$(dirname -- "$(dirname -- "$BIN_DIR")")")"
 EXT_DIR="$REPO_DIR/browser/extension"
+# shellcheck disable=SC1091
+source "$BIN_DIR/store-lib"
 # Credentials live outside the repo so a stray `git add -A` can never
 # publish them: ~/.config/plugbrug/store.env
 ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/plugbrug/store.env"
@@ -45,6 +47,7 @@ for arg in "$@"; do
 done
 
 [[ -f "$ENV_FILE" ]] || { echo "Missing store.env with AMO_API_KEY and AMO_API_SECRET" >&2; exit 1; }
+check_store_env_mode "$ENV_FILE"
 set -a; source "$ENV_FILE"; set +a
 [[ -n "${AMO_API_KEY:-}" && -n "${AMO_API_SECRET:-}" ]] || {
   echo "Set AMO_API_KEY and AMO_API_SECRET (https://addons.mozilla.org/developers/keys/)." >&2
@@ -67,17 +70,8 @@ if [[ "$FORCE" -ne 1 && "$LIVE_VERSION" == "$VERSION" ]]; then
 fi
 [[ -n "$LIVE_VERSION" ]] && echo "Listing serves $LIVE_VERSION, publishing $VERSION."
 
-if command -v web-ext >/dev/null; then
-  WEB_EXT=(web-ext)
-elif command -v npm >/dev/null; then
-  # Pinned version: this is the publishing path, so never pull whatever npm
-  # serves today; bump deliberately after checking the changelog (same pin
-  # as browser/store/bin/sign).
-  WEB_EXT=(npm exec --yes -- web-ext@10.8.0)
-else
-  echo "web-ext not found; install it with: npm install --global web-ext" >&2
-  exit 1
-fi
+# Pinned web-ext lookup (same pin as browser/store/bin/sign).
+pick_web_ext
 
 # Credentials by environment, never argv (ps/shell-trace leak, same rule as
 # browser/store/bin/sign): web-ext reads WEB_EXT_API_KEY/WEB_EXT_API_SECRET.
@@ -87,17 +81,13 @@ AMO_API_KEY= AMO_API_SECRET=
 # Stage exactly like the -listed.xpi branch of browser/store/bin/package:
 # Firefox AMO lint wants "background.scripts" (the source manifest keeps the
 # Chrome "service_worker" too), and listed submissions must carry the listed
-# add-on ID (the manifest's self-distribution ID is registered through
-# unlisted signing and AMO rejects it for listed uploads). The native
-# messaging host allowlists both IDs (see bin/plugin-installer-setup).
+# add-on ID (stage_listed_manifest, the same transform as in package; the
+# native messaging host allowlists both IDs, see bin/plugin-installer-setup).
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -r "$EXT_DIR" "$STAGE/extension"
 rm -f "$STAGE/extension/.amo-upload-uuid"
-jq '.background = {scripts: ["background.js"]}
-   | .browser_specific_settings.gecko.id = "omarchy-browser-plugin-manager@sudo-systems.com"' \
-   "$STAGE/extension/manifest.json" > "$STAGE/extension/manifest.json.tmp" \
-  && mv "$STAGE/extension/manifest.json.tmp" "$STAGE/extension/manifest.json"
+stage_listed_manifest "$STAGE/extension/manifest.json"
 
 mkdir -p "$STAGE/artifacts"
 cd "$STAGE/extension"

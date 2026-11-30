@@ -298,6 +298,9 @@ function runPresenceSync() {
 
 function schedulePresenceSync() {
   if (presenceTimer === null) {
+    // setInterval beats chrome.alarms (>=30s min period, far coarser than
+    // this 2s beat): if the worker dies, the host ages browser-tabs.json
+    // records out on their timestamp (>8s), so a missed unvisit self-heals.
     presenceTimer = setInterval(runPresenceSync, PRESENCE_INTERVAL_MS);
   }
   runPresenceSync();

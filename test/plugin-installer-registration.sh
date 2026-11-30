@@ -20,20 +20,9 @@ SETUP="$REPO_ROOT/bin/plugin-installer-setup"
 HOST_NAME="bramvanoploo_omarchy_browser_plugin_manager"
 [[ -f $SETUP ]] || { echo "setup script not found: $SETUP"; exit 1; }
 
-TESTHOME=$(mktemp -d)
-trap 'rm -rf "$TESTHOME"' EXIT
-export HOME="$TESTHOME"
+source "$REPO_ROOT/test/lib.sh"
+init_test_home
 unset XDG_CONFIG_HOME XDG_STATE_HOME
-
-FAILURES=0
-check() { # check <label> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    echo "ok   $1"
-  else
-    echo "FAIL $1: expected [$2] got [$3]"
-    FAILURES=$((FAILURES + 1))
-  fi
-}
 
 # --- helpers extracted from the setup script (it runs main unconditionally,
 # so sourcing it is not an option) ------------------------------------------
@@ -76,36 +65,32 @@ check "chrome_key_id falls back to CHROME_STORE_ID" "$CHROME_STORE_ID" "$(chrome
 
 # --- end-to-end registration ------------------------------------------------
 out=$(HOME="$TESTHOME" bash "$SETUP" --extension-dir "$EXT" 2>&1); rc=$?
-[[ $rc -eq 0 ]] && echo "ok   setup exits 0" || { echo "FAIL setup exit $rc: $out"; FAILURES=$((FAILURES + 1)); }
+[[ $rc -eq 0 ]] || echo "$out" >&2
+check "setup exits 0" "0" "$rc"
 
 CM="$TESTHOME/.config/google-chrome/NativeMessagingHosts/$HOST_NAME.json"
 FM="$TESTHOME/.config/mozilla/native-messaging-hosts/$HOST_NAME.json"
 for f in "$CM" "$FM"; do
-  [[ -f $f ]] && echo "ok   wrote $(realpath --relative-to="$TESTHOME" "$f")" || { echo "FAIL missing $f"; FAILURES=$((FAILURES + 1)); }
+  rel=$(realpath --relative-to="$TESTHOME" "$f")
+  check "wrote $rel" "yes" "$([[ -f $f ]] && echo yes || echo no)"
 done
 # The XDG Firefox dir is required but the dead pre-133 ~/.mozilla location
 # must NOT be created (strict_min_version 142 rules out any reader for it).
-if [[ -e $TESTHOME/.mozilla ]]; then
-  echo "FAIL legacy ~/.mozilla registration still created"; FAILURES=$((FAILURES + 1))
-else
-  echo "ok   no legacy ~/.mozilla registration"
-fi
+check "no legacy ~/.mozilla registration" "no" "$([[ -e $TESTHOME/.mozilla ]] && echo yes || echo no)"
 
-jq -e --arg id "chrome-extension://$(ref_path_id "$EXT")/" \
-  '.path and .type == "stdio" and (.allowed_origins | index($id)) and (.allowed_origins | index("chrome-extension://'"$CHROME_STORE_ID"'/"))' \
-  "$CM" >/dev/null 2>&1 \
-  && echo "ok   chromium manifest origins (path-derived + store ID)" \
-  || { echo "FAIL chromium manifest origins: $(cat "$CM" 2>/dev/null)"; FAILURES=$((FAILURES + 1)); }
-jq -e '.allowed_extensions | (index("bramvanoploo.omarchy-browser-plugin-manager@bram.dev")) and (index("omarchy-browser-plugin-manager@sudo-systems.com"))' \
-  "$FM" >/dev/null 2>&1 \
-  && echo "ok   firefox manifest add-on IDs" \
-  || { echo "FAIL firefox manifest: $(cat "$FM" 2>/dev/null)"; FAILURES=$((FAILURES + 1)); }
+check "chromium manifest origins (path-derived + store ID)" "0" \
+  "$(jq -e --arg id "chrome-extension://$(ref_path_id "$EXT")/" \
+      '.path and .type == "stdio" and (.allowed_origins | index($id)) and (.allowed_origins | index("chrome-extension://'"$CHROME_STORE_ID"'/"))' \
+      "$CM" >/dev/null 2>&1; echo $?)"
+check "firefox manifest add-on IDs" "0" \
+  "$(jq -e '.allowed_extensions | (index("bramvanoploo.omarchy-browser-plugin-manager@bram.dev")) and (index("omarchy-browser-plugin-manager@sudo-systems.com"))' \
+      "$FM" >/dev/null 2>&1; echo $?)"
 
 # --- uninstall removes both manifests ----------------------------------------
 HOME="$TESTHOME" bash "$SETUP" --uninstall >/dev/null 2>&1
 for f in "$CM" "$FM"; do
-  [[ -f $f ]] && { echo "FAIL uninstall left $f"; FAILURES=$((FAILURES + 1)); } || echo "ok   uninstall removed $(realpath --relative-to="$TESTHOME" "$f")"
+  rel=$(realpath --relative-to="$TESTHOME" "$f")
+  check "uninstall removed $rel" "no" "$([[ -f $f ]] && echo yes || echo no)"
 done
 
-echo "plugin-installer-registration checks: $FAILURES failure(s)"
-exit $(( FAILURES > 0 ? 1 : 0 ))
+check_tally
