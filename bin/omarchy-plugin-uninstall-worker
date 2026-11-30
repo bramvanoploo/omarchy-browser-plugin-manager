@@ -26,13 +26,16 @@ is_first_party() {
 # In-progress system panel (same protocol as the wizard's workers): the
 # first argv is a display label (plugin name, or "N plugins" for a batch).
 LABEL="${1:-plugins}"; [ $# -gt 0 ] && shift
-start_progress "uninstall" "" "$LABEL"
+# Trap first: the marker is created inside start_progress, so a signal that
+# lands between the two would otherwise leave a stale marker behind (the same
+# order the update worker uses).
 trap 'rm -f "${MARK:-}"' EXIT
+start_progress "uninstall" "" "$LABEL"
 
 ok=0; fail=0; failed=""; builtin=0; builtins=""
 while [ $# -gt 0 ]; do
   id="$1"
-  case "$id" in ''|[!a-z0-9]*|*[!a-z0-9.-]*|*..*) id="" ;; esac
+  valid_plugin_id "$id" || id=""
   if [ -z "$id" ]; then
     fail=$((fail+1))
     # Show the sanitized original spec (as the update worker does): the

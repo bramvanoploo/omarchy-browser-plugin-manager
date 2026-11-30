@@ -15,15 +15,16 @@
 (() => {
   "use strict";
 
-  // Host relay, marketplace installability mirror, catalog fetch, style
-  // injector and the shared icon/ribbon line-art live in util.js, which the
-  // manifest loads before this script (same isolated world).
-  const { talkToHost, installable, loadCatalog, injectStyles } = window.PlugBrug;
+  // Host relay (incl. ping), marketplace installability mirror, catalog fetch,
+  // style injector and the shared icon/ribbon line-art (CSS + setRibbon) live
+  // in util.js, which the manifest loads before this script (same isolated
+  // world).
+  const {
+    talkToHost, installable, loadCatalog, injectStyles, pingHost, setRibbon,
+    HOST_STATUS_TIMEOUT_MS, HOST_ACTION_TIMEOUT_MS,
+  } = window.PlugBrug;
   const POLL_MS = 3000;
   const SCAN_DEBOUNCE_MS = 300;
-  const HOST_PING_TIMEOUT_MS = 2500;
-  const HOST_STATUS_TIMEOUT_MS = 4000;
-  const HOST_ACTION_TIMEOUT_MS = 12000;
 
   // Page geometry and tones only: the shared icon line-art and the corner
   // ribbon come from util.js (pi-styles). We only square the button
@@ -67,21 +68,24 @@ button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 
 `;
 
 
-  async function pingHost() {
-    const response = await talkToHost({ type: "ping" }, HOST_PING_TIMEOUT_MS);
-    return Boolean(response && response.ok);
-  }
-
   // id -> {installed, enabled} from the host's batch report. null = the
   // host has no status_all (old host): fall back to per-plugin status.
   let statuses = null;
-  // Legacy per-plugin cache, id -> installed boolean.
+  // Legacy per-plugin cache, id -> {installed, at}. Entries age out: the
+  // batch snapshot's live-sync pass (syncRendered) cannot run without it,
+  // so an unaged cache would freeze every card on its first-resolved state
+  // for the rest of the page's life.
   const legacyStatuses = new Map();
+  const STATUS_TTL_MS = 10000;
 
   async function refreshStatuses() {
     const response = await talkToHost({ type: "status_all" }, HOST_STATUS_TIMEOUT_MS);
     if (response && response.ok && Array.isArray(response.plugins)) {
       statuses = new Map(response.plugins.map((p) => [p.id, p]));
+      // The batch snapshot supersedes the per-plugin probes; dropping them
+      // keeps a host that regrows status_all (an update) from leaving the
+      // cards on values the next live-sync pass would overwrite anyway.
+      legacyStatuses.clear();
       return true;
     }
     // Any failed refresh drops the batch snapshot: an old host without
@@ -97,11 +101,15 @@ button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 
       const status = statuses.get(pluginId);
       return Boolean(status && status.installed);
     }
-    if (!legacyStatuses.has(pluginId)) {
+    const entry = legacyStatuses.get(pluginId);
+    if (!entry || Date.now() - entry.at > STATUS_TTL_MS) {
       const status = await talkToHost({ type: "status", id: pluginId }, HOST_STATUS_TIMEOUT_MS);
-      legacyStatuses.set(pluginId, Boolean(status && status.ok && status.installed));
+      legacyStatuses.set(pluginId, {
+        installed: Boolean(status && status.ok && status.installed),
+        at: Date.now(),
+      });
     }
-    return legacyStatuses.get(pluginId);
+    return legacyStatuses.get(pluginId).installed;
   }
 
   // Send the action and let the wizard on the desktop be the feedback.
@@ -156,40 +164,6 @@ button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 
   function cardFor(node) {
     return node.closest("li, .card, article, section, .command-panel, .panel")
       || node.parentElement;
-  }
-
-  // kind: "update" | "installed" | null. A kind change swaps the banner's
-  // text and class in place; the position bookkeeping stays untouched.
-  function setRibbon(card, kind) {
-    if (!card) return;
-    const existing = card.querySelector(":scope > .pi-ribbon");
-    if (!kind) {
-      if (existing) existing.remove();
-      if (card.dataset.piRibbonPos) {
-        card.style.position = "";
-        delete card.dataset.piRibbonPos;
-      }
-      return;
-    }
-    const className = kind === "installed" ? "pi-ribbon pi-ribbon--stable" : "pi-ribbon";
-    const text = kind === "installed" ? "INSTALLED" : "UPDATE";
-    if (existing) {
-      if (existing.className !== className) existing.className = className;
-      const label = existing.firstElementChild;
-      if (label && label.textContent !== text) label.textContent = text;
-      return;
-    }
-    if (getComputedStyle(card).position === "static") {
-      card.style.position = "relative";
-      card.dataset.piRibbonPos = "1";
-    }
-    const ribbon = document.createElement("span");
-    ribbon.className = className;
-    ribbon.setAttribute("aria-hidden", "true");
-    const banner = document.createElement("span");
-    banner.textContent = text;
-    ribbon.append(banner);
-    card.append(ribbon);
   }
 
   // The card's live update state: installed + behind, gate already applied
@@ -473,7 +447,8 @@ button[data-pi-loading] .pi-spinner { display: inline-block; animation: pi-spin 
       const status = statuses.get(pluginId);
       return Boolean(status && status.installed);
     }
-    return Boolean(legacyStatuses.get(pluginId));
+    const entry = legacyStatuses.get(pluginId);
+    return Boolean(entry && entry.installed);
   }
 
   // Enabled flag from the batch snapshot: true/false, or null when the

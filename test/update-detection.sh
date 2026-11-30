@@ -26,41 +26,12 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 UPD="$REPO_ROOT/bin/omarchy-plugin-update"
 [[ -f $UPD ]] || { echo "detector not found: $UPD"; exit 1; }
 
-TESTHOME=$(mktemp -d)
-trap 'rm -rf "$TESTHOME"' EXIT
-export HOME="$TESTHOME"
-export XDG_CONFIG_HOME="$TESTHOME/.config"
-export GIT_AUTHOR_NAME=tester GIT_AUTHOR_EMAIL=t@example.com
-export GIT_COMMITTER_NAME=tester GIT_COMMITTER_EMAIL=t@example.com
+source "$REPO_ROOT/test/lib.sh"
+init_test_home
 PLUG="$XDG_CONFIG_HOME/omarchy/plugins"
 mkdir -p "$PLUG"
 
-SHIMBIN="$TESTHOME/shim/bin"
-mkdir -p "$SHIMBIN"
-cat > "$SHIMBIN/omarchy" <<'EOF'
-#!/bin/bash
-case "$1 $2" in
-  "plugin list") cat "${FIX_LIST:-[]}";;
-  *) exit 0;;
-esac
-EOF
-cat > "$SHIMBIN/curl" <<'EOF'
-#!/bin/bash
-[ -n "${FIX_CATALOG_FAIL:-}" ] && exit 22
-cat "${FIX_CATALOG:?}"
-EOF
-chmod +x "$SHIMBIN/omarchy" "$SHIMBIN/curl"
-export PATH="$SHIMBIN:$PATH"
-
-FAILURES=0
-check() { # check <label> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    echo "ok   $1"
-  else
-    echo "FAIL $1: expected [$2] got [$3]"
-    FAILURES=$((FAILURES + 1))
-  fi
-}
+setup_shims
 gca() { git -c user.email=t@example.com -c user.name=tester "$@"; } # git commit args
 
 # mk_plugin <id> <installed-version> -> echoes "A_sha B_sha"; the clone sits
@@ -134,8 +105,8 @@ jq -n --arg v1 "$B_BEHIND" --arg v2 "$A_LAG" --arg v3 "$B_PENDING" \
 export FIX_CATALOG
 
 res=$(bash "$UPD" check)
-jq -e '.ok == true and (.plugins | type == "array")' <<<"$res" >/dev/null
-check "ok:true envelope" "true" "$(jq -r '.ok' <<<"$res")"
+jq -e '.ok == true and (.plugins | type == "array")' <<<"$res" >/dev/null 2>&1
+check "ok:true envelope" "0" "$?"
 check "behind set exactly the reportable four" "behind.plugin,lag.plugin,missing.plugin,pending.plugin" \
   "$(jq -r '[.plugins[].id] | sort | join(",")' <<<"$res")"
 
@@ -182,9 +153,4 @@ res_stats=$(FIX_LIST="$TESTHOME/list.json" bash "$UPD" check)
 check "corrupt stats cache preserves behind details version" "0.1.0" "$(jq -r '.details["behind.plugin"].version // ""' <<<"$res_stats")"
 check "corrupt stats cache preserves sibling details version" "0.1.0" "$(jq -r '.details["lag.plugin"].version // ""' <<<"$res_stats")"
 
-echo
-if (( FAILURES > 0 )); then
-  echo "$FAILURES check(s) failed"
-  exit 1
-fi
-echo "all checks passed"
+check_tally

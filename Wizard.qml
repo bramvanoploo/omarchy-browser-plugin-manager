@@ -43,6 +43,10 @@ Item {
   readonly property color foreground: Color.foreground
   readonly property color accent: Color.accent
   readonly property color dim: Qt.darker(Color.foreground, 1.45)
+  // urgent (#a55555) on the card background is ~3.8:1: too low for text at
+  // body/caption size, so danger copy uses a lightened variant while the
+  // raw tone keeps marking borders and fills.
+  readonly property color dangerText: Qt.lighter(Color.urgent, 1.45)
   readonly property string fontFamily: Style.font.family
   property string activePluginOpId: ""
   property string pluginActionStatus: ""
@@ -424,9 +428,18 @@ Item {
   }
   readonly property string accentCss: "#"
     + cssHexChannel(Color.accent.r) + cssHexChannel(Color.accent.g) + cssHexChannel(Color.accent.b)
+  // href and label can be remote-catalog text (pluginRepo), so both are
+  // HTML-escaped: a quote or angle bracket in a catalog name must render as
+  // text, not break out of the anchor. openUrl is the actual gate for
+  // launching (https only), escaping only keeps the markup honest.
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+  }
   function linkTag(href, label) {
-    return "<a href=\"" + href + "\" style=\"color: " + root.accentCss
-      + "; text-decoration: underline;\">" + label + "</a>"
+    return "<a href=\"" + root.escapeHtml(href) + "\" style=\"color: " + root.accentCss
+      + "; text-decoration: underline;\">" + root.escapeHtml(label) + "</a>"
   }
 
   // Opens the extension page for the default browser and dismisses the prompt.
@@ -518,6 +531,7 @@ Item {
     pluginVersion = ""
     activePluginOpId = ""
     pluginActionStatus = ""
+    doneText = ""
 
     opened = true
 
@@ -718,6 +732,26 @@ Item {
                update: "Plugin update failed" })[root.mode]
     root.notify(t, root.pluginName + ": " + reason)
     root.close()
+  }
+
+  // Peak-end beat: a successful action shows a completion line in the card
+  // for a beat before the overlay closes, instead of vanishing the moment
+  // the notification lands. The close is driven by doneBeat's own
+  // animation, not a plain Timer: an idle panel window renders no frames
+  // and a frameless scene graph can stall Timers (same constraint the
+  // running-stage globe repaint driver documents).
+  property string doneText: ""
+  function succeed(title, body) {
+    root.notify(title, body)
+    root.doneText = body
+    doneBeat.restart()
+  }
+
+  SequentialAnimation {
+    id: doneBeat
+    NumberAnimation { target: doneBanner; property: "opacity"; from: 0; to: 1; duration: 220 }
+    PauseAnimation { duration: 650 }
+    onFinished: root.close()
   }
 
   function install() {
@@ -1053,6 +1087,13 @@ Item {
     // fails the component load); the flush chain continues queued sends
     // from it.
     onExited: function (exitCode) {
+      if (exitCode !== 0) {
+        // Failed write: un-record the started text so the next queued or
+        // scheduled send retries the identical command text; re-flushing
+        // straight from here would busy-loop on a persistent failure.
+        root.settingsCmdStarted = "\u0000"
+        return
+      }
       root.flushSettingsCmd()
     }
   }
@@ -1145,6 +1186,39 @@ Item {
         confirmed[pk2] = pe
       }
       if (anyConfirmed) root.pendingEnable = confirmed
+    }
+    // Move echo: a republished row that carries the requested section (the
+    // widget's post-move list reload) retires it; a failed move times out
+    // the same way and the row reverts to the real section once.
+    var pmv = root.pendingMove
+    var pmKeys = Object.keys(pmv)
+    if (pmKeys.length > 0) {
+      var mvConfirmed = ({})
+      var anyMv = false
+      var mvNow = Date.now()
+      var mrows = Array.isArray(d.plugins) ? d.plugins : []
+      for (var mi = 0; mi < pmKeys.length; mi++) {
+        var mk2 = pmKeys[mi]
+        var pm = pmv[mk2]
+        var mrow = null
+        for (var mri = 0; mri < mrows.length; mri++)
+          if (mrows[mri] && String(mrows[mri].id || "") === mk2) mrow = mrows[mri]
+        if ((mrow && String(mrow.section || "") === pm.section)
+            || mvNow - Number(pm.at) > 6000) {
+          anyMv = true
+          continue
+        }
+        mvConfirmed[mk2] = pm
+      }
+      if (anyMv) root.pendingMove = mvConfirmed
+    }
+    // The per-op busy banner lives exactly as long as its echo window:
+    // retire it when its id has left both windows.
+    if (root.activePluginOpId !== ""
+        && !root.pendingEnable[root.activePluginOpId]
+        && !root.pendingMove[root.activePluginOpId]) {
+      root.activePluginOpId = ""
+      root.pluginActionStatus = ""
     }
     root.settingsSnap = d
   }
@@ -1296,6 +1370,9 @@ Item {
   // closes - and the widget's own override keeps the row steady from the
   // moment the command is processed on.
   property var pendingEnable: ({})
+  // Same echo window for move_icon: id -> {section, at}. The snapshot row
+  // that carries the requested section (or a timed-out window) retires it.
+  property var pendingMove: ({})
   function managePlugins() {
     var pe = root.pendingEnable
     var now = Date.now()
@@ -1533,6 +1610,16 @@ Item {
   // the section label updates at once, and the widget re-validates and runs
   // the same move chain the popup's move row uses, then republishes (a
   // failed move republishes the old section and the patch reverts).
+  // Copy an id-keyed pending map with one key set/overridden. Assigning the
+  // new object is what notifies the row bindings that read these maps;
+  // mutating the old one in place would not trigger any binding.
+  function withPending(map, id, value) {
+    var copy = ({})
+    for (var k in map) copy[k] = map[k]
+    copy[String(id)] = value
+    return copy
+  }
+
   function manageMove(id, section) {
     var list = root.snapList("plugins").map(function (r) {
       if (r && String(r.id) === String(id)) {
@@ -1544,9 +1631,15 @@ Item {
       return r
     })
     root.snapPatch({ plugins: list })
-    root.manageMoveForId = ""
     root.writeSettingsCmd({ action: "move_icon", id: String(id),
       section: String(section) })
+    // Busy window until the widget's post-move list read republishes a
+    // snapshot whose row carries the new section (or the window times
+    // out): the row spinner/banner and the button guards.
+    root.pendingMove = root.withPending(root.pendingMove, id,
+      { section: String(section), at: Date.now() })
+    root.activePluginOpId = String(id)
+    root.pluginActionStatus = "Moving icon..."
   }
   // Enable/disable from a Manage row: same optimistic echo as the move
   // (the row flips at once); the widget validates the id grammar, runs
@@ -1556,10 +1649,8 @@ Item {
     // Arm the echo window (see managePlugins) and flip the local snapshot
     // for the instant paint; the window then holds the row steady across
     // any stale or override-free republish until the CLI truth lands.
-    var pe = ({})
-    for (var pk in root.pendingEnable) pe[pk] = root.pendingEnable[pk]
-    pe[String(id)] = { enable: enable === true, at: Date.now() }
-    root.pendingEnable = pe
+    root.pendingEnable = root.withPending(root.pendingEnable, id,
+      { enable: enable === true, at: Date.now() })
     var list = root.snapList("plugins").map(function (r) {
       if (r && String(r.id) === String(id)) {
         var o = {}
@@ -1576,6 +1667,11 @@ Item {
         name = String(list[i].name || "")
     root.writeSettingsCmd({ action: "run_toggle", id: String(id),
       enable: enable === true, name: name })
+    // Busy window until the snapshot confirms the new state (or the echo
+    // window times out): drives the row spinner and the status banner.
+    root.activePluginOpId = String(id)
+    root.pluginActionStatus = (enable === true ? "Enabling " : "Disabling ")
+      + (name || String(id)) + "..."
   }
   // Open a plugin's repository from its Manage row: the widget execs
   // xdg-open after re-validating the https scheme. The panel deliberately
@@ -1666,11 +1762,14 @@ Item {
       kind: "update",
       ids: rows.map(function (r) { return String(r.id) }),
       names: rows.map(function (r) { return String(r.name) }),
-      // Pin each row to the commit it was showing ("id:sha"): the bar
-      // refuses the whole row if a re-poll moved that candidate while this
-      // confirmation was open.
+      // Pin each verified row to the commit it was showing ("id:sha"): the
+      // bar refuses that row if a re-poll moved the candidate while this
+      // confirmation was open. An unverified row opts in to the live tip,
+      // so its spec stays bare and the worker runs the plain CLI update
+      // (SECURITY.md rule 7).
       specs: rows.map(function (r) {
-        return String(r.id) + ":" + String(r.to_sha || "")
+        return String(r.id) + ":" +
+          (r.verified === true ? String(r.to_sha || "") : "")
       }),
       text: text
     }
@@ -1903,8 +2002,15 @@ Item {
     if (!root.opened || root.stage !== "running") return
     var entries = root.freshMarkerEntries(text)
     if (entries.length === 0) {
-      // Every worker finished: the panel's job is done.
-      root.close()
+      // Every worker finished: the panel's job is done. Name the outcome
+      // in the completion beat, then close (peak-end, see succeed()).
+      // Stop the marker poll first: a later tick would see no markers
+      // again and restart the beat, so the close would never land.
+      markerTimer.stop()
+      root.doneText = root.runningName + " "
+        + ({ install: "installed", update: "updated",
+             uninstall: "uninstalled" })[root.runningAction]
+      doneBeat.restart()
       return
     }
     var newest = entries[entries.length - 1]
@@ -2326,12 +2432,12 @@ Item {
         var where = root.enabledSection
           ? " on the bar (" + root.enabledSection + " section)"
           : root.isBarWidget ? " on the bar (" + root.defaultSection + " section)" : ""
-        root.notify(root.mode === "install" ? "Plugin installed" : "Plugin enabled",
-                    root.pluginName + " is enabled" + where)
-        // Close like every other action: the browser-extension prompt is
+        root.succeed(root.mode === "install" ? "Plugin installed" : "Plugin enabled",
+                     root.pluginName + " is enabled" + where)
+        // Close like every other action (after the completion beat): the
+        // browser-extension prompt is
         // shown exactly once, by the install worker directly after a
         // successful install of the manager (see bin/omarchy-plugin-worker).
-        root.close()
       } else if (root.enableTries >= 8) {
         root.fail("plugin is not enabled after repeated enable attempts (the shell config reverted it)")
       } else {
@@ -2353,9 +2459,8 @@ Item {
         root.fail("omarchy plugin disable exited with code " + exitCode)
         return
       }
-      root.notify("Plugin disabled",
-                  root.pluginName + " is disabled. Enable it again from the plugin page")
-      root.close()
+      root.succeed("Plugin disabled",
+                   root.pluginName + " is disabled. Enable it again from the plugin page")
     }
   }
 
@@ -2381,8 +2486,23 @@ Item {
     readonly property color tone: danger
       ? Color.urgent
       : primary ? Color.accent : Color.foreground
+    // Text/icon colour: danger copy is lightened for card-background
+    // contrast (root.dangerText); border and fill keep the raw tone.
+    readonly property color textTone: danger ? root.dangerText : tone
     readonly property bool hot: piMouse.containsMouse
+    readonly property bool focused: piButton.activeFocus
     signal clickedPi
+
+    // Keyboard operation: Tab reaches every enabled button in declaration
+    // order (which matches the visual order), Enter/Space activate, and
+    // the focus state gets the same accent chrome the search field uses.
+    activeFocusOnTab: true
+    Keys.onReturnPressed: piButton.clickedPi()
+    Keys.onEnterPressed: piButton.clickedPi()
+    Keys.onSpacePressed: piButton.clickedPi()
+    Accessible.role: Accessible.Button
+    Accessible.name: piButton.label !== "" ? piButton.label : piButton.tooltipText
+    Accessible.onPressAction: piButton.clickedPi()
 
     // With iconText set, the row's implicit width covers both texts;
     // empty, it collapses to just the label, exactly as before.
@@ -2393,11 +2513,13 @@ Item {
     radius: Style.cornerRadius
     color: active
       ? Util.alpha(Color.accent, 0.25)
-      : (!enabled ? "transparent"
-        : primary || danger
-          ? (hot ? Util.alpha(tone, 0.2) : Util.alpha(tone, 0.12))
-          : (hot ? Util.alpha(Color.foreground, 0.12) : Util.alpha(Color.foreground, 0.05)))
-    borderSpec: Border.flat(active ? Color.accent
+      : focused
+        ? Util.alpha(Color.accent, 0.15)
+        : (!enabled ? "transparent"
+          : primary || danger
+            ? (hot ? Util.alpha(tone, 0.2) : Util.alpha(tone, 0.12))
+            : (hot ? Util.alpha(Color.foreground, 0.12) : Util.alpha(Color.foreground, 0.05)))
+    borderSpec: Border.flat(active || focused ? Color.accent
       : (enabled
         ? (primary || danger ? tone : Util.alpha(Color.foreground, 0.3))
         : Util.alpha(Color.foreground, 0.2)),
@@ -2417,7 +2539,7 @@ Item {
         text: piButton.iconText
         color: piButton.active ? Color.accent
           : (piButton.enabled
-            ? (piButton.primary || piButton.danger ? piButton.tone : Color.foreground)
+            ? (piButton.primary || piButton.danger ? piButton.textTone : Color.foreground)
             : Util.alpha(Color.foreground, 0.35))
         font.family: Style.font.family
         font.pixelSize: Style.font.icon
@@ -2428,7 +2550,7 @@ Item {
         text: piButton.label
         color: piButton.active ? Color.accent
           : (piButton.enabled
-            ? (piButton.primary || piButton.danger ? piButton.tone : Color.foreground)
+            ? (piButton.primary || piButton.danger ? piButton.textTone : Color.foreground)
             : Util.alpha(Color.foreground, 0.35))
         font.family: Style.font.family
         font.pixelSize: piButton.labelPixelSize
@@ -2440,12 +2562,14 @@ Item {
         // render-thread animators (same mechanism the bar's refresh button
         // used). Loops full circles while the check runs, and resets so the
         // icon sits upright again once it finishes.
+        // shortcut: under reduce-motion the spin is off and the running
+        // state reads from the tooltip and dimmed button only.
         NumberAnimation on rotation {
           from: 0
           to: 360
           duration: 900
           loops: Animation.Infinite
-          running: piButton.spin
+          running: piButton.spin && !Style.reduceMotion
           onRunningChanged: if (!running) labelText.rotation = 0
         }
       }
@@ -2483,6 +2607,16 @@ Item {
     property color tone: Color.foreground
     signal clickedPi
 
+    // Keyboard operation and naming: the tooltip text is the button's
+    // accessible name (it already names the action for pointer users).
+    activeFocusOnTab: true
+    Keys.onReturnPressed: piIconBtn.clickedPi()
+    Keys.onEnterPressed: piIconBtn.clickedPi()
+    Keys.onSpacePressed: piIconBtn.clickedPi()
+    Accessible.role: Accessible.Button
+    Accessible.name: piIconBtn.tooltipText
+    Accessible.onPressAction: piIconBtn.clickedPi()
+
     implicitWidth: Style.space(34)
     implicitHeight: Style.space(30)
     width: implicitWidth
@@ -2491,12 +2625,13 @@ Item {
     padding: 0
     color: active
       ? Util.alpha(Color.accent, 0.25)
-      : (piIconMouse.containsMouse
+      : (piIconMouse.containsMouse || piIconBtn.activeFocus
         ? Style.hoverFillFor(Color.foreground, tone) : "transparent")
     borderSpec: active
       ? Border.flat(Color.accent, 1)
-      : Border.controlSpec(piIconMouse.containsMouse
-        ? "hover-cursor" : "normal", Color.foreground, tone)
+      : Border.controlSpec(piIconBtn.activeFocus
+        ? "focus"
+        : (piIconMouse.containsMouse ? "hover-cursor" : "normal"), Color.foreground, tone)
 
     Text {
       id: piIconBtnText
@@ -2509,12 +2644,14 @@ Item {
       transformOrigin: Item.Center
       // Same NumberAnimation-not-RotationAnimator rule as PiButton: the
       // shell's composited windows do not advance render-thread animators.
+      // shortcut: under reduce-motion the spin is off and the running
+      // state reads from the tooltip and dimmed button only.
       NumberAnimation on rotation {
         from: 0
         to: 360
         duration: 900
         loops: Animation.Infinite
-        running: piIconBtn.spin
+        running: piIconBtn.spin && !Style.reduceMotion
         onRunningChanged: if (!running) piIconBtnText.rotation = 0
       }
     }
@@ -2538,8 +2675,9 @@ Item {
   component PiLine: Text {
     // Fill the containing column/row: the settings panel nests these inside
     // tab bodies narrower than the card, so the width comes from the parent
-    // (same ownership as PiUpdateSection).
-    width: parent ? parent.width : 0
+    // (same ownership as PiUpdateSection). Capped at ~40em (~70 characters)
+    // so long prose lines stay inside the comfortable reading measure.
+    width: parent ? Math.min(parent.width, Style.font.body * 40) : 0
     wrapMode: Text.Wrap
     textFormat: Text.PlainText
     color: Util.alpha(Color.foreground, 0.75)
@@ -2621,7 +2759,8 @@ Item {
                         : (Boolean(safeRow.installed || safeRow.version) ? Border.flat(Util.alpha(root.foreground, 0.16), 1) : Border.none())
                       radius: Style.cornerRadius
 
-                      readonly property bool isBusy: root.activePluginOpId === String(safeRow.id || "")
+                      readonly property bool isBusy: root.activePluginOpId !== ""
+                        && root.activePluginOpId === String(safeRow.id || "")
                       readonly property string authorText: String(safeRow.author || "")
                       readonly property string descText: String(safeRow.description || safeRow.desc || "")
                       readonly property string repoText: String(safeRow.repo || "")
@@ -2760,36 +2899,6 @@ Item {
                             id: badgesRow
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Style.space(6)
-
-                            // T2 Specific Badge
-                            Rectangle {
-                              visible: Boolean(pluginCard.safeRow.isT2 || pluginCard.safeRow.isExactT2)
-                              height: Style.space(22)
-                              width: t2BadgeRow.implicitWidth + Style.space(12)
-                              radius: Style.cornerRadius
-                              color: Util.alpha(Color.accent, 0.14)
-                              border.color: Util.alpha(Color.accent, 0.5)
-                              border.width: 1
-
-                              Row {
-                                id: t2BadgeRow
-                                anchors.centerIn: parent
-                                spacing: Style.space(4)
-                                Text {
-                                  text: ""
-                                  color: Color.accent
-                                  font.family: root.fontFamily
-                                  font.pixelSize: Style.font.caption
-                                }
-                                Text {
-                                  text: "T2"
-                                  color: Color.accent
-                                  font.family: root.fontFamily
-                                  font.pixelSize: Style.font.caption
-                                  font.bold: true
-                                }
-                              }
-                            }
 
                             // Update Available Badge
                             Rectangle {
@@ -3094,7 +3203,9 @@ Item {
           width: parent.width
           elide: Text.ElideRight
           text: piToggleRow.desc
-          color: Color.muted
+          // root.dim, not Color.muted: muted on caption-sized text sits at
+          // ~4.2:1 against the card background, below the 4.5:1 floor.
+          color: root.dim
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
         }
@@ -3103,6 +3214,9 @@ Item {
         id: settingSwitch
         anchors.verticalCenter: parent.verticalCenter
         checked: piToggleRow.checked
+        // The switch carries no label of its own: name it from the row.
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: piToggleRow.label
         onToggled: piToggleRow.toggledPi()
       }
     }
@@ -3135,7 +3249,7 @@ Item {
       y: 1
       width: parent.width - 2
       height: Math.max(parent.height - 2, Math.round(width * root.catalogThumbNative))
-      source: root.catalogThumb !== "" ? root.marketplaceUrl + root.catalogThumb : ""
+      source: String(root.catalogThumb !== "" ? root.marketplaceUrl + root.catalogThumb : "")
       sourceSize.width: Math.round(width * 2)
       fillMode: Image.Stretch
       asynchronous: true
@@ -3152,7 +3266,7 @@ Item {
       visible: previewBox.visible
         && (root.catalogLoading
             || root.catalogThumb === ""
-            || previewImage.status !== Image.Ready)
+            || previewImage.status === Image.Loading)
 
       Rectangle {
         id: shimmerBand
@@ -3165,7 +3279,7 @@ Item {
           GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0) }
         }
         SequentialAnimation on x {
-          running: previewShimmer.visible
+          running: previewShimmer.visible && !Style.reduceMotion
           loops: Animation.Infinite
           NumberAnimation {
             from: -shimmerBand.width
@@ -3182,7 +3296,16 @@ Item {
   Shortcut {
     sequence: "Escape"
     enabled: root.opened
-    onActivated: root.close()
+    // Same walk-back as the stage's Keys handlers: a window-level Shortcut
+    // has higher scope than Keys.onEscapePressed, so without this branch
+    // Escape during a settings-originated placement detour closed the
+    // whole overlay instead of returning to the settings stage.
+    onActivated: {
+      if (root.stage === "placement" && root.placementReturnsToSettings())
+        root.returnPlacementToSettings()
+      else
+        root.close()
+    }
   }
 
   PanelWindow {
@@ -3228,6 +3351,17 @@ Item {
     BorderSurface {
       id: card
       anchors.centerIn: parent
+      // Same handler on an ancestor of every focusable control (the Item
+      // above is a sibling, so a key from the focused search field never
+      // reaches it). Keys propagate up the focus chain, and close() is
+      // idempotent, so a duplicate delivery is harmless.
+      Keys.onEscapePressed: {
+        if (root.stage === "placement" && root.placementReturnsToSettings()) {
+          root.returnPlacementToSettings()
+        } else {
+          root.close()
+        }
+      }
       // The settings stage is a fixed-size card (the OmApple panel's
       // 968x682, dialed back 15% to 823x580 and then grown 10% on both
       // axes to 905x638, shrunk only when the panel is smaller); the
@@ -3256,6 +3390,43 @@ Item {
 
       // Swallow clicks over the card so the scrim MouseArea below doesn't close.
       MouseArea { anchors.fill: parent; onClicked: {} }
+
+      // Completion beat line (peak-end): faded in by doneBeat when an
+      // action succeeds, closed with the overlay a beat later.
+      BorderSurface {
+        id: doneBanner
+        visible: opacity > 0.01
+        opacity: 0
+        z: 10
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: card.footerInset
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: doneRow.implicitWidth + Style.space(28)
+        height: Style.space(34)
+        radius: Style.cornerRadius
+        color: Util.alpha(Color.accent, 0.12)
+        borderSpec: Border.flat(Color.accent, 1)
+        Row {
+          id: doneRow
+          anchors.centerIn: parent
+          spacing: Style.space(8)
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "\uF00C" // FontAwesome check
+            color: Color.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.doneText
+            color: Color.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+        }
+      }
 
       Column {
         id: cardColumn
@@ -3525,7 +3696,7 @@ Item {
             wrapMode: Text.Wrap
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
-            color: Color.muted
+            color: root.dim
           }
 
           // The globe scene, painted from the live palette: grid and stars
@@ -3565,6 +3736,10 @@ Item {
             // which is what keeps the marker Timers alive.
             renderStrategy: Canvas.Image
             property real phase: 0
+            // The phase animation doubles as this window's frame clock (an
+            // unpainted panel renders no frames and would stall the
+            // animation itself); paint on every tick so the globe turns
+            // smoothly.
             onPhaseChanged: requestPaint()
             // getContext() before the canvas is available returns null (and
             // Qt warns), so paints wait for availability and repaint once
@@ -3889,6 +4064,9 @@ Item {
                         renderStrategy: Canvas.Image
                         antialiasing: true
                         property real phase: 0
+                        // The phase animation doubles as this window's frame
+                        // clock; paint on every tick so the globe turns
+                        // smoothly.
                         onPhaseChanged: requestPaint()
                         onAvailableChanged: if (available) requestPaint()
                         onVisibleChanged: if (!visible && available) {
@@ -3937,7 +4115,7 @@ Item {
                           font.family: Style.font.family
                           font.pixelSize: Style.font.caption
                           font.italic: true
-                          color: Color.muted
+                          color: root.dim
   
                           SequentialAnimation on color {
                             running: checkingGlobe.visible && !Style.reduceMotion
@@ -4033,6 +4211,9 @@ Item {
                         renderStrategy: Canvas.Image
                         antialiasing: true
                         property real phase: 0
+                        // The phase animation doubles as this window's frame
+                        // clock; paint on every tick so the box turns
+                        // smoothly.
                         onPhaseChanged: requestPaint()
                         onAvailableChanged: if (available) requestPaint()
                         onVisibleChanged: if (!visible && available) {
@@ -4078,14 +4259,14 @@ Item {
                         // in accent; the neutral "no check yet" stays muted.
                         color: root.snapStr("lastCheckText") !== "never"
                           && root.snapStr("lastCheckText") !== ""
-                          ? Color.accent : Color.muted
+                          ? Color.accent : root.dim
                       }
                     }
                   }
                 }
                 PiLine {
                   visible: root.snapBool("updateCheckFailed")
-                  color: Color.urgent
+                  color: root.dangerText
                   text: "Catalog unreachable: showing the last known update list."
                 }
 
@@ -4104,7 +4285,9 @@ Item {
                 }
                 PiUpdateSection {
                   title: "Unverified plugin updates"
-                  tone: Color.urgent
+                  // dangerText: the count pill paints tone as caption-sized
+                  // text; raw urgent would be under 4.5:1 on the pill fill.
+                  tone: root.dangerText
                   items: root.snapBool("allowUnverified") ? root.snapList("unverified") : []
                 }
               }
@@ -4141,7 +4324,7 @@ Item {
                 }
                 PiLine {
                   visible: root.snapBool("settingsSaveFailed")
-                  color: Color.urgent
+                  color: root.dangerText
                   text: "Settings file could not be written: changes apply this session only."
                 }
 
@@ -4153,9 +4336,14 @@ Item {
                 PiLine {
                   text: "Check for plugin updates:"
                 }
-                Row {
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  spacing: Style.spacing.controlGap
+                // Grid instead of Row so the segments wrap when the card
+                // is clamped narrow (tiled windows): 3 columns below the
+                // width where one row of five + the refresh button fits.
+                Grid {
+                  width: parent.width
+                  columns: parent.width < Style.space(506) ? 3 : 6
+                  columnSpacing: Style.spacing.controlGap
+                  rowSpacing: Style.spacing.controlGap
                   Repeater {
                     model: root.snapList("pollValues")
                     delegate: PiButton {
@@ -4205,7 +4393,7 @@ Item {
                 PiLine {
                   visible: root.managerId.length > 0
                     && root.managerId !== root.managerName
-                  color: Color.muted
+                  color: root.dim
                   font.pixelSize: Style.font.caption
                   text: root.managerId
                 }
@@ -4318,12 +4506,19 @@ Item {
 
                     Loader {
                       id: pluginSearchLoader
-                      width: Style.space(240)
+                      // Shrink the fixed 240 field when the card is clamped
+                      // narrow, down to a still-usable 120.
+                      // shortcut: below ~240 card width the filter buttons
+                      // can still crowd the count; revisit with a menu if
+                      // such widths become common.
+                      width: Math.max(Style.space(120),
+                        Math.min(Style.space(240),
+                          (parent ? parent.width : 0) - Style.space(340)))
                       height: Style.space(32)
                       active: root.opened && root.settingsTab === "manage"
                       sourceComponent: FocusScope {
                         id: pluginSearchScope
-                        width: Style.space(240)
+                        width: parent.width
                         height: Style.space(32)
 
                         readonly property bool _focused: searchInput.activeFocus
@@ -4388,14 +4583,28 @@ Item {
                         MouseArea {
                           id: clearBtn
                           visible: searchInput.text.length > 0
-                          width: Style.space(20)
-                          height: Style.space(20)
+                          // 28px hit target (the 20px glyph box was under
+                          // the pointer target floor); the glyph stays small.
+                          width: Style.space(28)
+                          height: Style.space(28)
                           anchors.right: parent.right
-                          anchors.rightMargin: Style.space(6)
+                          anchors.rightMargin: Style.space(4)
                           anchors.verticalCenter: parent.verticalCenter
                           cursorShape: Qt.PointingHandCursor
+                          // Keyboard + screen reader route to the same clear
+                          // the pointer gets.
+                          activeFocusOnTab: true
+                          Keys.onReturnPressed: root.pluginFilterQuery = ""
+                          Keys.onEnterPressed: root.pluginFilterQuery = ""
+                          Keys.onSpacePressed: root.pluginFilterQuery = ""
+                          Accessible.role: Accessible.Button
+                          Accessible.name: "Clear search"
+                          Accessible.onPressAction: root.pluginFilterQuery = ""
                           onClicked: {
-                            searchInput.text = ""
+                            // Only the model side: searchInput.text is bound
+                            // to pluginFilterQuery, and an imperative write
+                            // would break that binding for good (external
+                            // query changes would stop reaching the field).
                             root.pluginFilterQuery = ""
                           }
 
@@ -4506,7 +4715,10 @@ Item {
                       anchors.verticalCenter: parent.verticalCenter
                       visible: root.activePluginOpId === ""
                       cursorShape: Qt.PointingHandCursor
-                      onClicked: root.pluginActionStatus = ""
+                      onClicked: {
+                        root.pluginActionStatus = ""
+                        root.activePluginOpId = ""
+                      }
 
                       Text {
                         anchors.centerIn: parent
@@ -4584,7 +4796,14 @@ Item {
                     delegate: PiPluginCard {
                       // Live row: paint the current filtered row at this
                       // index, re-read on every filteredPlugins change.
-                      row: root.filteredPlugins[index]
+                      // The model (manageRenderRows) is only swapped on an
+                      // id-set change while this lookup follows
+                      // filteredPlugins immediately, so right after a filter
+                      // edit the index can be out of range for a frame -
+                      // fall back to the stale modelData (a valid row
+                      // object) instead of undefined.
+                      row: index < root.filteredPlugins.length
+                        ? root.filteredPlugins[index] : modelData
                     }
                   }
                 }

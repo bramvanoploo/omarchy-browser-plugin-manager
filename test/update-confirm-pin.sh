@@ -1,9 +1,11 @@
 #!/bin/bash
 # Regression harness for the bar's update-confirmation pin (BarWatch.qml,
-# applySettingsCmd "run_update"): the wizard pins every confirmed row to the
+# applySettingsCmd "run_update"): the wizard pins every VERIFIED row to the
 # exact commit it showed ("id:sha"), and the bar must refuse a row whose
 # candidate commit moved while the confirmation dialog was open, so the
-# worker can never be handed a commit the user did not confirm.
+# worker can never be handed a commit the user did not confirm. Unverified
+# rows stay unpinned (SECURITY.md rule 7): their spec is bare and the worker
+# runs the plain CLI update.
 #
 # applySettingsCmd is plain JavaScript inside the QML file, so it is lifted
 # out of the source text (brace-matched) and run in a node vm against a stub
@@ -18,20 +20,13 @@ QML="$REPO_ROOT/BarWatch.qml"
 [[ -f $QML ]] || { echo "bar source not found: $QML"; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "node is required for this test" >&2; exit 1; }
 
-QML="$QML" node - <<'NODE'
-const fs = require("fs");
+source "$REPO_ROOT/test/lib.sh"
+APPLY_FN=$(lift_qml_function "$QML" "function applySettingsCmd(")
+SPEC_FN=$(lift_qml_function "$QML" "function updateSpec(")
 
-
-const src = fs.readFileSync(process.env.QML, "utf8");
-const start = src.indexOf("function applySettingsCmd(");
-if (start < 0) { console.error("applySettingsCmd not found in BarWatch.qml"); process.exit(1); }
-let depth = 0, i = src.indexOf("{", start), end = -1;
-for (; i < src.length; i++) {
-  if (src[i] === "{") depth++;
-  else if (src[i] === "}") { depth--; if (depth === 0) { end = i + 1; break; } }
-}
-if (end < 0) { console.error("unbalanced braces in applySettingsCmd"); process.exit(1); }
-const fn = src.slice(start, end);
+APPLY_FN="$APPLY_FN" SPEC_FN="$SPEC_FN" node - <<'NODE'
+const fn = process.env.APPLY_FN;
+const specFn = new Function("p", `${process.env.SPEC_FN}; return updateSpec(p);`);
 
 let failures = 0;
 const check = (label, ok) => {
@@ -40,12 +35,14 @@ const check = (label, ok) => {
 };
 
 // A stub bar: the live poll offers `acme.plugin` at remote sha REMOTE.
+// updateSpecs uses the REAL updateSpec lifted from the source, so the specs
+// asserted here are the ones the worker would actually be handed.
 const REMOTE = "a".repeat(40);
 function makeRoot(eligible) {
   const calls = { specs: null, notes: [] };
   const root = {
     eligibleUpdates: () => eligible,
-    updateSpecs: (list) => list.map((p) => `${p.id}:${p.remote || ""}`),
+    updateSpecs: (list) => list.map((p) => specFn(p)),
     startUpdate: (specs) => { calls.specs = specs; },
     notify: (title, body) => { calls.notes.push(`${title}: ${body}`); },
     setAllowUnverified: () => {}, setNotifyUpdates: () => {}, setPollInterval: () => {},
@@ -88,12 +85,13 @@ const run = (root, cmd) => {
     calls.specs === null && calls.notes.some((n) => /Update not applied/.test(n)));
 }
 
-// 4. unverified rows (no pin in the snapshot) keep pulling the live tip.
+// 4. unverified rows are never pinned: the spec stays bare so the worker
+// takes the plain CLI path and follows the live tip.
 {
   const { root, calls } = makeRoot([{ id: "acme.plugin", remote: REMOTE, verified: false }]);
   run(root, { action: "run_update", ids: ["acme.plugin"], specs: ["acme.plugin:"] });
-  check("unpinned (unverified) row still runs",
-    JSON.stringify(calls.specs) === JSON.stringify([`acme.plugin:${REMOTE}`]));
+  check("unverified row runs unpinned",
+    JSON.stringify(calls.specs) === JSON.stringify(["acme.plugin:"]));
 }
 
 // 5. an older wizard command (ids only, no specs) still resolves.
@@ -110,6 +108,15 @@ const run = (root, cmd) => {
   run(root, { action: "run_update", ids: ["acme.plugin"], specs: ["acme.plugin:not-a-sha"] });
   check("garbage pin fails closed",
     calls.specs === null && calls.notes.some((n) => /newer commit/.test(n)));
+}
+
+// 7. even if a sha arrives for an unverified row, the spec handed to the
+// worker stays bare: unverified updates are never pinned.
+{
+  const { root, calls } = makeRoot([{ id: "acme.plugin", remote: REMOTE, verified: false }]);
+  run(root, { action: "run_update", ids: ["acme.plugin"], specs: [`acme.plugin:${REMOTE}`] });
+  check("unverified row cannot be pinned by the command",
+    JSON.stringify(calls.specs) === JSON.stringify(["acme.plugin:"]));
 }
 
 process.exit(failures === 0 ? 0 : 1);

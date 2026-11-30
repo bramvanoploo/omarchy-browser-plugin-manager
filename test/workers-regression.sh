@@ -38,70 +38,9 @@ for f in "$WIZW" "$UNIW" "$UPDW" "$UPD" "$HOST"; do
   [[ -x $f ]] || { echo "required executable missing: $f"; exit 1; }
 done
 
-TESTHOME=$(mktemp -d)
-trap 'rm -rf "$TESTHOME"' EXIT
-export HOME="$TESTHOME"
-export XDG_CONFIG_HOME="$TESTHOME/.config"
-export XDG_STATE_HOME="$TESTHOME/.local/state"
-
-SHIMBIN="$TESTHOME/shim/bin"
-mkdir -p "$SHIMBIN"
-export SHELLLOG="$TESTHOME/shell.log"
-export NOTIFLOG="$TESTHOME/notify.log"
-export UNINSTALLLOG="$TESTHOME/uninstall.log"
-export SETUPLOG="$TESTHOME/setup.log"
-
-cat > "$SHIMBIN/omarchy" <<'EOF'
-#!/bin/bash
-case "$1 $2" in
-  "plugin list") cat "${FIX_LIST:-[]}"; exit 0;;
-  "plugin remove") sleep "${UNINSTALLSLEEP:-0}"; printf '%s\n' "$3" >> "${UNINSTALLLOG:-/dev/null}"; exit 0;;
-  "plugin update") printf 'Updated %s\n' "$3"; exit 0;;
-  *) exit 0;;
-esac
-EOF
-
-cat > "$SHIMBIN/omarchy-shell" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "${SHELLLOG:-/dev/null}"
-exit 0
-EOF
-
-cat > "$SHIMBIN/omarchy-notification-send" <<'EOF'
-#!/bin/bash
-while [ $# -gt 0 ] && [ "${1:0:2}" = "--" ]; do
-  case "$1" in
-    --app-name|--expire-time) shift 2;;
-    *) break;;
-  esac
-done
-printf '%s\t%s\n' "${1:-}" "${2:-}" >> "${NOTIFLOG:-/dev/null}"
-exit 0
-EOF
-
-chmod +x "$SHIMBIN"/omarchy "$SHIMBIN"/omarchy-shell "$SHIMBIN"/omarchy-notification-send
-export PATH="$SHIMBIN:$PATH"
-export OMARCHY_PATH="$TESTHOME/shim"
-
-MANAGER_ID="bramvanoploo.omarchy-browser-plugin-manager"
-MGR_DIR="$XDG_CONFIG_HOME/omarchy/plugins/$MANAGER_ID"
-mkdir -p "$MGR_DIR/bin"
-cat > "$MGR_DIR/bin/plugin-installer-setup" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "${SETUPLOG:-/dev/null}"
-exit 0
-EOF
-chmod +x "$MGR_DIR/bin/plugin-installer-setup"
-
-FAILURES=0
-check() { # check <label> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    echo "ok   $1"
-  else
-    echo "FAIL $1: expected [$2] got [$3]"
-    FAILURES=$((FAILURES + 1))
-  fi
-}
+source "$REPO_ROOT/test/lib.sh"
+init_test_home
+setup_shims
 
 # ---- 1. Native host unregister isolation -------------------------------------
 # Normal plugin uninstall via wizard worker:
@@ -144,23 +83,14 @@ check "update apply rejects leading hyphen (rc 2)" "2" "$rc"
 check "update apply rejects leading hyphen (invalid-id)" "invalid-id" "$out"
 
 # ---- 3. Cleanup on exit -----------------------------------------------------
-# Check that update-worker leaves no temp bin_dir in /tmp
-tmp_before=$(ls -d /tmp/tmp.* 2>/dev/null | wc -l)
+# Check that update-worker leaves no temp bin_dir in $TMPDIR (scoped to test sandbox)
+tmp_before=$(ls -d "$TMPDIR"/tmp.* 2>/dev/null | wc -l)
 bash "$UPDW" "1 plugin" >/dev/null 2>&1
-tmp_after=$(ls -d /tmp/tmp.* 2>/dev/null | wc -l)
+tmp_after=$(ls -d "$TMPDIR"/tmp.* 2>/dev/null | wc -l)
 check "update worker cleaned up temp bin_dir" "$tmp_before" "$tmp_after"
 
 # ---- 4. Native messaging protocol & zero-fork optimizations ------------------
-# Test ping response via binary protocol (4-byte LE length prefix)
-send_msg() {
-  local json="$1" len h0 h1 h2 h3
-  len=${#json}
-  printf -v h0 "%02x" $(( len & 0xff ))
-  printf -v h1 "%02x" $(( (len >> 8) & 0xff ))
-  printf -v h2 "%02x" $(( (len >> 16) & 0xff ))
-  printf -v h3 "%02x" $(( (len >> 24) & 0xff ))
-  printf "\\x$h0\\x$h1\\x$h2\\x$h3%s" "$json"
-}
+# Test ping response via binary protocol (send_msg sourced from test/lib.sh)
 
 ping_out=$(send_msg '{"type":"ping"}' | "$HOST" | tail -c +5)
 check "native host ping ok" "true" "$(jq -r '.ok // false' <<<"$ping_out" 2>/dev/null)"
@@ -292,24 +222,53 @@ fi
 # Settings-command re-validation in BarWatch (https-only store links, a
 # browser-bin allowlist, and the plugin-id grammar before argv handoff),
 # trusted-click guards in the extension, curl size caps, worker umask.
+# For each pattern, assert count, wiring point, and negative control.
 check "BarWatch browser-bin allowlist wired" "2" "$(grep -c 'allowedBrowserBins' "$REPO_ROOT/BarWatch.qml")"
+check "BarWatch browser-bin allowlist active wiring" "true" "$([[ $(grep -c 'allowedBrowserBins().indexOf' "$REPO_ROOT/BarWatch.qml") -gt 0 ]] && echo true || echo false)"
+check "Wizard negative control has no allowedBrowserBins" "0" "$(grep -c 'allowedBrowserBins' "$REPO_ROOT/Wizard.qml")"
+
 check "BarWatch plugin-id grammar wired" "7" "$(grep -c 'validPluginId' "$REPO_ROOT/BarWatch.qml")"
+check "BarWatch plugin-id grammar active wiring" "true" "$([[ $(grep -c 'root\.validPluginId(' "$REPO_ROOT/BarWatch.qml") -gt 0 ]] && echo true || echo false)"
+check "Worker negative control has no validPluginId" "0" "$(grep -c 'validPluginId' "$REPO_ROOT/bin/omarchy-plugin-worker")"
+
 check "BarWatch store links are https-gated" "1" "$(grep -cF '!/^https:' "$REPO_ROOT/BarWatch.qml")"
+check "BarWatch store links active wiring" "1" "$(grep -cF '!/^https:\/\//.test' "$REPO_ROOT/BarWatch.qml")"
+check "Wizard negative control has no store https gate" "0" "$(grep -c '!/^https:' "$REPO_ROOT/Wizard.qml")"
+
 check "content.js guards untrusted clicks" "1" "$(grep -c 'isTrusted' "$REPO_ROOT/browser/extension/content.js")"
+check "content.js isTrusted active wiring" "true" "$([[ $(grep -c 'if (!event\.isTrusted) return' "$REPO_ROOT/browser/extension/content.js") -gt 0 ]] && echo true || echo false)"
+check "util.js negative control has no isTrusted" "0" "$(grep -c 'isTrusted' "$REPO_ROOT/browser/extension/util.js")"
+
 check "catalog.js guards untrusted clicks" "1" "$(grep -c 'isTrusted' "$REPO_ROOT/browser/extension/catalog.js")"
+check "catalog.js isTrusted active wiring" "true" "$([[ $(grep -c 'if (!event\.isTrusted) return' "$REPO_ROOT/browser/extension/catalog.js") -gt 0 ]] && echo true || echo false)"
+
 check "wizard curls capped" "2" "$(grep -c 'max-filesize' "$REPO_ROOT/Wizard.qml")"
+check "wizard curls active wiring" "true" "$([[ $(grep -c '"--max-filesize", "67108864"' "$REPO_ROOT/Wizard.qml") -eq 2 ]] && echo true || echo false)"
+check "worker negative control has no max-filesize" "0" "$(grep -c 'max-filesize' "$REPO_ROOT/bin/omarchy-plugin-update-worker")"
+
 check "bar curl capped" "1" "$(grep -c 'max-filesize' "$REPO_ROOT/BarWatch.qml")"
+check "bar curl active wiring" "true" "$([[ $(grep -c '"--max-filesize", "67108864"' "$REPO_ROOT/BarWatch.qml") -eq 1 ]] && echo true || echo false)"
+
 for w in "$WIZW" "$UPDW" "$UNIW"; do
   # The umask moved into the shared lib every worker sources; check both
   # halves so the owner-only-marker guard cannot silently disappear.
   check "worker sources shared lib: $(basename "$w")" "1" \
     "$(grep -cF 'source "$(dirname -- "$0")/omarchy-plugin-lib"' "$w")"
 done
-check "shared lib sets umask 077" "1" "$(grep -c 'umask 077' "$REPO_ROOT/bin/omarchy-plugin-lib")"
+check "update detector negative control omits worker lib" "0" \
+  "$(grep -cF 'source "$(dirname -- "$0")/omarchy-plugin-lib"' "$UPD")"
 
-echo
-if (( FAILURES > 0 )); then
-  echo "$FAILURES check(s) failed"
-  exit 1
-fi
-echo "all checks passed"
+check "shared lib sets umask 077" "1" "$(grep -c 'umask 077' "$REPO_ROOT/bin/omarchy-plugin-lib")"
+check "shared lib umask 077 active wiring" "true" "$([[ $(grep -c '^[[:space:]]*umask 077' "$REPO_ROOT/bin/omarchy-plugin-lib") -gt 0 ]] && echo true || echo false)"
+check "worker negative control omits direct umask 077" "0" "$(grep -c 'umask 077' "$REPO_ROOT/bin/omarchy-plugin-worker")"
+
+# Structural guard (matches repo precedent, not a runtime Qt test): assert the
+# shipped Wizard.qml wires the search TextInput readOnly property to !activeFocus
+# so an idle field never triggers Wayland clipboard offer reads (SECURITY.md rule 6).
+search_input_qml=$(lift_qml_block "$REPO_ROOT/Wizard.qml" "id: searchInput")
+check "wizard search field readOnly wired to !activeFocus" "1" \
+  "$(grep -c 'readOnly:\s*!activeFocus' <<<"$search_input_qml")"
+check "bar search input negative control has no readOnly" "0" \
+  "$(grep -c 'readOnly' "$REPO_ROOT/BarWatch.qml")"
+
+check_tally

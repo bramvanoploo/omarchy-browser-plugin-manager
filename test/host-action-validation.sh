@@ -22,43 +22,9 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST="$REPO_ROOT/bin/omarchy-plugin-install-host"
 [[ -f $HOST ]] || { echo "host script not found: $HOST"; exit 1; }
 
-TESTHOME=$(mktemp -d)
-trap 'rm -rf "$TESTHOME"' EXIT
-export HOME="$TESTHOME"
-export XDG_STATE_HOME="$TESTHOME/.local/state"
-export XDG_CONFIG_HOME="$TESTHOME/.config"
-mkdir -p "$TESTHOME/bin"
-export PATH="$TESTHOME/bin:$PATH"
-
-# curl shim: prints $FIX_CATALOG (a file path) and succeeds, else fails like
-# a dead network. The real call passes flags the shim ignores.
-cat > "$TESTHOME/bin/curl" <<'EOF'
-#!/bin/bash
-if [[ -n "${FIX_CATALOG:-}" && -f "$FIX_CATALOG" ]]; then
-  cat "$FIX_CATALOG"
-  exit 0
-fi
-exit 22
-EOF
-cat > "$TESTHOME/bin/omarchy" <<'EOF'
-#!/bin/bash
-if [[ "${1:-}" == "plugin" && "${2:-}" == "list" ]]; then
-  printf '%s' "${FIX_LIST:-[]}"
-  exit 0
-fi
-exit 1
-EOF
-chmod +x "$TESTHOME/bin/curl" "$TESTHOME/bin/omarchy"
-
-FAILURES=0
-check() { # check <label> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    echo "ok   $1"
-  else
-    echo "FAIL $1: expected [$2] got [$3]"
-    FAILURES=$((FAILURES + 1))
-  fi
-}
+source "$REPO_ROOT/test/lib.sh"
+init_test_home
+setup_shims
 
 # shellcheck disable=SC1091
 source "$HOST"
@@ -142,9 +108,36 @@ check "placement works offline" "0" "$(gate "$GOOD_PAYLOAD" placement >/dev/null
 set_list '[{"id":"acme.weather","enabled":true,"firstParty":false,"kinds":[]}]'
 check "placement on non-widget refused" "not-a-bar-widget" "$(gate "$GOOD_PAYLOAD" placement)"
 
-echo
-if (( FAILURES > 0 )); then
-  echo "$FAILURES check(s) failed"
-  exit 1
-fi
-echo "all checks passed"
+# --- SECURITY rule 4 end-to-end: native messaging install/enable frames -----
+# The host must only validate and summon the wizard; it must NEVER run
+# mutating CLI commands directly (no omarchy plugin add/enable/etc).
+
+# Case 1: install payload for a valid marketplace plugin
+set_list '[]'
+set_catalog "$GOOD_CATALOG"
+: > "$SHELLLOG"; : > "$OMARCHYLOG"
+install_reply=$(send_msg '{"type":"install","id":"acme.weather","repo":"https://github.com/acme/weather"}' | "$HOST" | tail -c +5)
+check "e2e install frame answered ok:true" "true" "$(jq -r '.ok // false' <<<"$install_reply" 2>/dev/null)"
+check "e2e install summoned wizard stage" "1" \
+  "$(grep -c 'shell summon bramvanoploo.omarchy-browser-plugin-manager' "$SHELLLOG")"
+check "e2e install summoned wizard with install mode" "1" \
+  "$(grep 'shell summon' "$SHELLLOG" | grep -c '"mode":"install"')"
+check "e2e install zero omarchy plugin add calls" "0" "$(grep -c 'plugin add' "$OMARCHYLOG")"
+check "e2e install zero omarchy mutating calls" "0" \
+  "$(grep -v 'plugin list' "$OMARCHYLOG" | grep -c 'plugin')"
+
+# Case 2: enable payload for an installed disabled plugin
+set_list '[{"id":"acme.weather","enabled":false,"firstParty":false,"kinds":["bar-widget"]}]'
+set_catalog "$GOOD_CATALOG"
+: > "$SHELLLOG"; : > "$OMARCHYLOG"
+enable_reply=$(send_msg '{"type":"enable","id":"acme.weather","repo":"https://github.com/acme/weather"}' | "$HOST" | tail -c +5)
+check "e2e enable frame answered ok:true" "true" "$(jq -r '.ok // false' <<<"$enable_reply" 2>/dev/null)"
+check "e2e enable summoned wizard stage" "1" \
+  "$(grep -c 'shell summon bramvanoploo.omarchy-browser-plugin-manager' "$SHELLLOG")"
+check "e2e enable summoned wizard with enable mode" "1" \
+  "$(grep 'shell summon' "$SHELLLOG" | grep -c '"mode":"enable"')"
+check "e2e enable zero omarchy plugin enable calls" "0" "$(grep -c 'plugin enable' "$OMARCHYLOG")"
+check "e2e enable zero omarchy mutating calls" "0" \
+  "$(grep -v 'plugin list' "$OMARCHYLOG" | grep -c 'plugin')"
+
+check_tally

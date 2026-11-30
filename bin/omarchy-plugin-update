@@ -70,7 +70,14 @@ cmd_check() {
   trap 'rm -rf "$tmpdir"' RETURN
   local max_jobs=8 jobs=0
   while IFS= read -r id; do
-    case "$id" in ''|[!a-z0-9]*|*[!a-z0-9.-]*|*..*) continue ;; esac
+    # Id grammar duplicated from bin/omarchy-plugin-lib on purpose: this CLI
+    # is standalone (sourcing the lib would prepend PATH and shadow the
+    # shims/PATH tricks its callers and tests rely on). Keep in sync with
+    # valid_plugin_id: lowercase alnum start, then alnum/dot/dash, no dot
+    # components, no colon (specs are "id:sha"), max 128 chars. A drift test
+    # lives in test/update-apply.sh.
+    case "$id" in ''|[!a-z0-9]*|*[!a-z0-9.-]*|.*|*:*|*..*) continue ;; esac
+    [ "${#id}" -le 128 ] || continue
     d="$PLUG_DIR/$id"
     [[ -L $d ]] && continue
     [[ -d $d/.git ]] || continue
@@ -195,13 +202,14 @@ cmd_check() {
 
 cmd_apply() {
   local id="${1:-}" expected="${2:-}" d="" tip="" out="" rc=0
-  # Same id contract as the bar worker's specs and omaplug's valid_plugin_id
-  # (lowercase, dotted, no dots-as-components); anything else is rejected
-  # rather than interpolated anywhere.
-  case "$id" in ''|[!a-z0-9]*|*[!a-z0-9.-]*|.*|*..*|*:*)
+  # Same id contract as bin/omarchy-plugin-lib's valid_plugin_id (lowercase
+  # alnum start, then alnum/dot/dash, no dot components, no colon, max 128
+  # chars); anything else is rejected rather than interpolated anywhere.
+  case "$id" in ''|[!a-z0-9]*|*[!a-z0-9.-]*|.*|*:*|*..*)
     printf 'invalid-id\n'
     return 2
   ;; esac
+  [ "${#id}" -le 128 ] || { printf 'invalid-id\n'; return 2; }
   d="$PLUG_DIR/$id"
   # Same guard as cmd_check: a symlinked plugin dir (a dev clone linked into
   # the plugins folder) is never updated through the link — neither the

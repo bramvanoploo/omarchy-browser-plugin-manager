@@ -27,22 +27,15 @@ BIN_DIR="$(dirname -- "$SCRIPT_PATH")"
 REPO_DIR="$(dirname -- "$(dirname -- "$(dirname -- "$BIN_DIR")")")"
 EXT_DIR="$REPO_DIR/browser/extension"
 OUT_DIR="$REPO_DIR/dist/signed"
+# shellcheck disable=SC1091
+source "$BIN_DIR/store-lib"
 
 [[ -n "${AMO_API_KEY:-}" && -n "${AMO_API_SECRET:-}" ]] || {
   echo "Set AMO_API_KEY and AMO_API_SECRET (https://addons.mozilla.org/developers/keys/)." >&2
   exit 1
 }
 
-if command -v web-ext >/dev/null; then
-  WEB_EXT=(web-ext)
-elif command -v npm >/dev/null; then
-  # Pinned version: this is the signing path, so never pull whatever npm
-  # serves today; bump deliberately after checking the changelog.
-  WEB_EXT=(npm exec --yes -- web-ext@10.8.0)
-else
-  echo "web-ext not found; install it with: npm install --global web-ext" >&2
-  exit 1
-fi
+pick_web_ext
 
 # web-ext's yargs layer reads WEB_EXT_API_KEY / WEB_EXT_API_SECRET, so the
 # credentials are passed by environment instead of argv: command-line arguments
@@ -55,7 +48,7 @@ AMO_API_KEY= AMO_API_SECRET=
 # Firefox AMO lint requires "background.scripts" and warns that
 # "service_worker" is unsupported; the shared source manifest keeps only
 # "service_worker" for Chrome, so the staged copy REPLACES the background
-# block with "scripts" (same transform as browser/store/bin/package for the .xpi).
+# block with "scripts" (stage_xpi_manifest, the same transform package uses).
 STAGE="$(mktemp -d)"
 cleanup() {
   if [[ -f "$STAGE/extension/.amo-upload-uuid" ]]; then
@@ -66,8 +59,7 @@ cleanup() {
 trap cleanup EXIT
 
 cp -r "$EXT_DIR" "$STAGE/extension"
-jq '.background = {scripts: ["background.js"]}' "$STAGE/extension/manifest.json" > "$STAGE/extension/manifest.json.tmp" \
-  && mv "$STAGE/extension/manifest.json.tmp" "$STAGE/extension/manifest.json"
+stage_xpi_manifest "$STAGE/extension/manifest.json"
 
 mkdir -p "$STAGE/artifacts" "$OUT_DIR"
 cd "$STAGE/extension"
@@ -81,11 +73,9 @@ shopt -u nullglob
 (( ${#xpi_files[@]} > 0 )) || { echo "signing produced no .xpi artifact" >&2; exit 1; }
 signed="${xpi_files[0]}"
 
-# Normalize the AMO filename to the canonical "<slug>-<version>-signed.xpi"
-# (same slug derivation as browser/store/bin/package).
+# Normalize the AMO filename to the canonical "<slug>-<version>-signed.xpi".
 VERSION="$(jq -r .version "$STAGE/extension/manifest.json")"
-NAME="$(jq -r .name "$STAGE/extension/manifest.json" | tr '[:upper:]' '[:lower:]' \
-  | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-\{1,\}//; s/-\{1,\}$//')"
+NAME="$(ext_slug "$STAGE/extension/manifest.json")"
 canonical="$OUT_DIR/$NAME-$VERSION-signed.xpi"
 amo_copy="$OUT_DIR/$(basename -- "$signed")"
 cp -f -- "$signed" "$amo_copy"

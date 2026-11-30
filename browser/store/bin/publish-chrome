@@ -50,6 +50,8 @@ BIN_DIR="$(dirname -- "$SCRIPT_PATH")"
 REPO_DIR="$(dirname -- "$(dirname -- "$(dirname -- "$BIN_DIR")")")"
 EXT_DIR="$REPO_DIR/browser/extension"
 DIST_DIR="$REPO_DIR/dist"
+# shellcheck disable=SC1091
+source "$BIN_DIR/store-lib"
 # Credentials live outside the repo so a stray `git add -A` can never
 # publish them: ~/.config/plugbrug/store.env
 ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/plugbrug/store.env"
@@ -67,6 +69,7 @@ for arg in "$@"; do
 done
 
 [[ -f "$ENV_FILE" ]] || { echo "Missing store.env with the GOOGLE_CWS_* keys (see this script's header for the one-time setup)." >&2; exit 1; }
+check_store_env_mode "$ENV_FILE"
 set -a; source "$ENV_FILE"; set +a
 [[ -n "${GOOGLE_CWS_PUBLISHER_ID:-}" && -n "${GOOGLE_CWS_CLIENT_ID:-}" \
    && -n "${GOOGLE_CWS_CLIENT_SECRET:-}" && -n "${GOOGLE_CWS_REFRESH_TOKEN:-}" ]] || {
@@ -74,12 +77,21 @@ set -a; source "$ENV_FILE"; set +a
   exit 1
 }
 
+# `set -a; source` exports the GOOGLE_CWS_* names, so capture what this script
+# needs into plain (unexported) variables and blank the sourced ones: no child
+# process (curl, jq, zip) may inherit the credentials - the same child-env rule
+# sign applies to AMO_API_KEY/AMO_API_SECRET.
+PUBLISHER_ID="$GOOGLE_CWS_PUBLISHER_ID"
+CLIENT_ID="$GOOGLE_CWS_CLIENT_ID"
+CLIENT_SECRET="$GOOGLE_CWS_CLIENT_SECRET"
+REFRESH_TOKEN="$GOOGLE_CWS_REFRESH_TOKEN"
+GOOGLE_CWS_PUBLISHER_ID= GOOGLE_CWS_CLIENT_ID= GOOGLE_CWS_CLIENT_SECRET= GOOGLE_CWS_REFRESH_TOKEN=
+
 VERSION="$(jq -r .version "$EXT_DIR/manifest.json")"
 [[ "$VERSION" != "null" && -n "$VERSION" ]] || { echo "extension manifest has no version" >&2; exit 1; }
 
-# Artifact: derive the slug exactly like browser/store/bin/package.
-NAME="$(jq -r .name "$EXT_DIR/manifest.json" | tr '[:upper:]' '[:lower:]' \
-  | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-\{1,\}//; s/-\{1,\}$//')"
+# Artifact: the slug/browser/store/bin/package built with (same ext_slug).
+NAME="$(ext_slug "$EXT_DIR/manifest.json")"
 ZIP="$DIST_DIR/$NAME-$VERSION-chrome.zip"
 [[ -f "$ZIP" ]] || { echo "Missing $ZIP: run browser/store/bin/package first." >&2; exit 1; }
 
@@ -95,13 +107,7 @@ fi
 # /proc/<pid>/cmdline is world-readable, so any local process could read a
 # secret mid-run. They ride to curl as a stdin config instead - same leak
 # rule as browser/store/bin/sign).
-TOKEN_RESP="$(curl -sS --max-time 30 -K - https://oauth2.googleapis.com/token <<EOF
-data-urlencode = "client_id=$GOOGLE_CWS_CLIENT_ID"
-data-urlencode = "client_secret=$GOOGLE_CWS_CLIENT_SECRET"
-data-urlencode = "refresh_token=$GOOGLE_CWS_REFRESH_TOKEN"
-data-urlencode = "grant_type=refresh_token"
-EOF
-)"
+TOKEN_RESP="$(cws_mint_token 30 "$CLIENT_ID" "$CLIENT_SECRET" "$REFRESH_TOKEN")"
 ACCESS_TOKEN="$(printf '%s' "$TOKEN_RESP" | jq -r '.access_token // empty')"
 [[ -n "$ACCESS_TOKEN" ]] || {
   echo "Google token refresh failed: $(printf '%s' "$TOKEN_RESP" | jq -r '.error_description // .error // "unknown error"')" >&2
@@ -117,11 +123,11 @@ auth_curl() {
   curl -K - "$@" <<<"header = \"Authorization: Bearer $ACCESS_TOKEN\""
 }
 
-API="https://chromewebstore.googleapis.com/v2/publishers/$GOOGLE_CWS_PUBLISHER_ID/items/$ITEM_ID"
+API="https://chromewebstore.googleapis.com/v2/publishers/$PUBLISHER_ID/items/$ITEM_ID"
 # The zip body must go to the /upload/ media endpoint: the plain /v2/...:upload
 # metadata URI makes Google parse the package as JSON ("Invalid JSON payload
 # received. Unexpected token. PK..."), per the API docs' explicit warning.
-UPLOAD_API="https://chromewebstore.googleapis.com/upload/v2/publishers/$GOOGLE_CWS_PUBLISHER_ID/items/$ITEM_ID"
+UPLOAD_API="https://chromewebstore.googleapis.com/upload/v2/publishers/$PUBLISHER_ID/items/$ITEM_ID"
 
 echo "Uploading $(basename -- "$ZIP") ($VERSION) to item $ITEM_ID ..."
 
@@ -172,7 +178,9 @@ cat <<EOF
 
 Submitted $VERSION to the Chrome review queue.
 Status: https://chromewebstore.google.com/detail/$ITEM_ID
-        (or re-run: curl -H "Authorization: Bearer <token>" $API:fetchStatus)
+        (or query $API:fetchStatus - the token goes to curl through the same
+         stdin-config mechanism this script uses, never argv: the
+         read-only browser/store/bin/check-chrome-credentials does exactly this)
 The public page updates automatically once Chrome approves the version;
 most updates with unchanged permissions pass automated review the same day.
 EOF

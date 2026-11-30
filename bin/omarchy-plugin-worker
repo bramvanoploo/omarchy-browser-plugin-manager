@@ -25,14 +25,20 @@ NAME="${3:-}"
 REPO="${4:-}"
 SECTION="${5:-}"
 
-case "$ID" in ''|[!a-z0-9]*|*[!a-z0-9.-]*|*..*)
+if ! valid_plugin_id "$ID"; then
   # Echo a sanitized, length-capped rendering only: $ID failed the id
   # whitelist, so its raw text may carry control characters or newline
   # escapes that would spoof lines in the notification body.
   id_display=$(printf '%s' "$ID" | tr -dc 'a-zA-Z0-9._-' | cut -c1-40)
   notify "Plugin action failed" "Invalid plugin id: ${id_display:-(empty)}"
   exit 2
-;; esac
+fi
+# $SECTION reaches notification bodies, the retry hint below and the updater's
+# argv unvalidated (like $NAME). It is polymorphic — bar section for install,
+# the pinned commit for update — so it is stripped to safe characters rather
+# than whitelisted: a control character from a hand-summoned worker must never
+# reach a notification body, and a real sha must survive untouched.
+SECTION="${SECTION//[^a-zA-Z0-9._-]/}"
 # $NAME is display-only (notifications, marker, summon payload) and arrives
 # unvalidated from the summoner: strip control characters up front, cap the
 # length; the payload itself is built by jq, which quotes it anyway.

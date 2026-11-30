@@ -34,83 +34,15 @@ for f in "$UPD" "$UPDW" "$UNIW" "$WIZW"; do
   [[ -x $f ]] || { echo "worker missing or not executable: $f"; exit 1; }
 done
 
-TESTHOME=$(mktemp -d)
-trap 'rm -rf "$TESTHOME"' EXIT
-export HOME="$TESTHOME"
-export XDG_CONFIG_HOME="$TESTHOME/.config"
-export XDG_STATE_HOME="$TESTHOME/.local/state"
-export GIT_AUTHOR_NAME=tester GIT_AUTHOR_EMAIL=t@example.com
-export GIT_COMMITTER_NAME=tester GIT_COMMITTER_EMAIL=t@example.com
+source "$REPO_ROOT/test/lib.sh"
+init_test_home
 PLUG="$XDG_CONFIG_HOME/omarchy/plugins"
 mkdir -p "$PLUG"
 
 # ---- shims ---------------------------------------------------------------
 # FIX_* env vars steer the shims per invocation. omarchy-shell and
 # omarchy-notification-send log every call to $SHELLLOG / $NOTIFLOG.
-SHIMBIN="$TESTHOME/shim/bin"
-mkdir -p "$SHIMBIN"
-export SHELLLOG="$TESTHOME/shell.log"
-export NOTIFLOG="$TESTHOME/notify.log"
-export uninstalllog="$TESTHOME/uninstall.log"
-cat > "$SHIMBIN/omarchy" <<'EOF'
-#!/bin/bash
-case "$1 $2" in
-  "plugin list") cat "${FIX_LIST:-[]}"; exit 0;;
-  "plugin validate") [ -n "${FIX_VALIDATE_FAIL:-}" ] && exit 1; exit 0;;
-  "plugin update")
-    # real CLIs end with "omarchy-shell shell rescanPlugins"; reproduce it so
-    # the batch worker's PATH shadow can be observed swallowing it:
-    printf '%s\n' "${FIX_UPDATE_OUT:-Updated $3}"
-    omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
-    exit "${FIX_UPDATE_RC:-0}";;
-  "plugin add")
-    id="${FIX_ADD_ID:-from-repo.plugin}"
-    mkdir -p "$XDG_CONFIG_HOME/omarchy/plugins/$id"
-    printf '{"id":"%s","name":"From Repo","version":"0.1.0"}' "$id" \
-      > "$XDG_CONFIG_HOME/omarchy/plugins/$id/manifest.json"
-    exit 0;;
-  "plugin remove") printf '%s\n' "$3" >> "${uninstalllog:-/dev/null}"; exit "${FIX_UNINSTALL_RC:-0}";;
-  *) exit 0;;
-esac
-EOF
-cat > "$SHIMBIN/omarchy-shell" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "${SHELLLOG:-/dev/null}"
-exit 0
-EOF
-cat > "$SHIMBIN/omarchy-notification-send" <<'EOF'
-#!/bin/bash
-# args: --app-name NAME --expire-time MS TITLE BODY
-while [ $# -gt 0 ] && [ "${1:0:2}" = "--" ]; do
-  case "$1" in
-    --app-name|--expire-time) shift 2;;
-    *) break;;
-  esac
-done
-printf '%s\t%s\n' "${1:-}" "${2:-}" >> "${NOTIFLOG:-/dev/null}"
-exit 0
-EOF
-cat > "$SHIMBIN/curl" <<'EOF'
-#!/bin/bash
-[ -n "${FIX_CATALOG_FAIL:-}" ] && exit 22
-cat "${FIX_CATALOG:-/dev/null}"
-EOF
-chmod +x "$SHIMBIN"/omarchy "$SHIMBIN"/omarchy-shell "$SHIMBIN"/omarchy-notification-send "$SHIMBIN"/curl
-export PATH="$SHIMBIN:$PATH"
-# The workers prefer $OMARCHY_PATH/bin over PATH for omarchy-shell and
-# omarchy-notification-send; on a real Omarchy box that would hit the real
-# binaries (summoning the live shell!), so point it at the shim bin here.
-export OMARCHY_PATH="$TESTHOME/shim"
-
-FAILURES=0
-check() { # check <label> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    echo "ok   $1"
-  else
-    echo "FAIL $1: expected [$2] got [$3]"
-    FAILURES=$((FAILURES + 1))
-  fi
-}
+setup_shims
 
 # mk_clone <id> -> echoes "A_sha B_sha"; clone at A, origin tip B (descendant).
 mk_clone() {
@@ -160,6 +92,17 @@ check "apply short sha: status word" "invalid-sha" "$out"
 out=$(bash "$UPD" apply "Bad/../Id" "$B1" 2>&1); rc=$?
 check "apply bad id: exit 2" "2" "$rc"
 check "apply bad id: status word" "invalid-id" "$out"
+# The inline grammar in cmd_apply duplicates the lib's valid_plugin_id (the
+# updater cannot source the lib: sourcing prepends PATH). Every id the lib
+# rejects must be rejected here too - a narrower inline pattern is the bug
+# this catches. A 128-char id, the widest the lib allows, must not be it.
+for probe in ".hidden" 'a:b' 'a..b' 'Bad.Id' 'a b' "$(printf 'x%.0s' {1..129})"; do
+  lib_rejects_id "$probe" || { echo "bad probe: lib accepts ${probe:0:16}"; exit 1; }
+  check "apply rejects lib-invalid id (${probe:0:12}): status word" \
+    "invalid-id" "$(bash "$UPD" apply "$probe" "$B1" 2>&1)"
+done
+check "apply accepts the widest valid id (128 chars): status word" \
+  "not-git" "$(bash "$UPD" apply "$(printf 'y%.0s' {1..128})" "$B1" 2>&1)"
 out=$(bash "$UPD" apply nothere.plugin "$B1" 2>&1); rc=$?
 check "apply missing clone: exit 1" "1" "$rc"
 check "apply missing clone: status word" "not-git" "$out"
@@ -208,6 +151,7 @@ check "worker notif body lists the pin violation" \
   "1 updated, 1 failed: adv.plugin (upstream advanced past the verified commit)" \
   "$(head -1 "$NOTIFLOG" | cut -f2-)"
 check "worker rescan swallowed to exactly one per batch" "1" "$(grep -c 'shell rescanPlugins' "$SHELLLOG")"
+check "worker in-progress dir created" "yes" "$([[ -d "$XDG_STATE_HOME/omarchy/bramvanoploo.omarchy-browser-plugin-manager/in-progress" ]] && echo yes || echo no)"
 check "worker marker cleaned up on exit" "0" "$(find "$XDG_STATE_HOME/omarchy/bramvanoploo.omarchy-browser-plugin-manager/in-progress" -type f | wc -l)"
 check "worker summoned the wizard running stage" "1" "$(grep -c 'shell summon bramvanoploo' "$SHELLLOG")"
 check "worker batchok clone landed on the pin" "$B4" "$(git -C "$PLUG/batchok.plugin" rev-parse HEAD)"
@@ -336,9 +280,4 @@ bash "$WIZW" uninstall gone.plugin "Gone" "" "" >/dev/null 2>&1
 MARKDIR="$XDG_STATE_HOME/omarchy/bramvanoploo.omarchy-browser-plugin-manager/in-progress"
 check "wizard marker cleaned up on exit" "0" "$(find "$MARKDIR" -type f 2>/dev/null | wc -l)"
 
-echo
-if (( FAILURES > 0 )); then
-  echo "$FAILURES check(s) failed"
-  exit 1
-fi
-echo "all checks passed"
+check_tally

@@ -1,0 +1,76 @@
+# shellcheck shell=bash
+# Shared helpers for the store scripts in this directory (package, sign,
+# publish-firefox, publish-chrome, check-chrome-credentials): slug derivation,
+# staged-manifest rewrites, the pinned web-ext lookup, the CWS token mint and
+# the store.env permission guard. Sourced, never executed: each script starts
+# with its own `set` lines and then
+#   source "$BIN_DIR/store-lib"
+# so it keeps working standalone.
+
+# Artifact slug from a manifest path (name lowercased, non-alnum runs -> "-"),
+# the single definition behind the "<slug>-<version>" artifact naming.
+ext_slug() {
+  jq -r .name "$1" | tr '[:upper:]' '[:lower:]' \
+    | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-\{1,\}//; s/-\{1,\}$//'
+}
+
+# Rewrite a staged manifest copy into the Firefox shape: AMO lint requires the
+# legacy MV2 "background.scripts" array (the shared source manifest keeps the
+# Chrome "service_worker" too, and AMO warns when both sit side by side).
+# Usage: stage_xpi_manifest <manifest-path>
+stage_xpi_manifest() {
+  jq '.background = {scripts: ["background.js"]}' "$1" > "$1.tmp" \
+    && mv "$1.tmp" "$1"
+}
+
+# Same as stage_xpi_manifest, plus the AMO-LISTED add-on ID (the manifest's
+# self-distribution ID is registered on AMO via unlisted signing and rejected
+# for listed submissions; "@addons.mozilla.org" IDs are reserved; MV3 requires
+# an explicit ID). Usage: stage_listed_manifest <manifest-path>
+stage_listed_manifest() {
+  jq '.background = {scripts: ["background.js"]}
+     | .browser_specific_settings.gecko.id = "omarchy-browser-plugin-manager@sudo-systems.com"' \
+     "$1" > "$1.tmp" \
+    && mv "$1.tmp" "$1"
+}
+
+# Resolve the web-ext command into the caller's WEB_EXT array. Pinned version:
+# these are the signing/publishing paths, so never pull whatever npm serves
+# today; bump deliberately after checking the changelog. Exits the caller when
+# neither web-ext nor npm is available.
+pick_web_ext() {
+  if command -v web-ext >/dev/null; then
+    WEB_EXT=(web-ext)
+  elif command -v npm >/dev/null; then
+    WEB_EXT=(npm exec --yes -- web-ext@10.8.0)
+  else
+    echo "web-ext not found; install it with: npm install --global web-ext" >&2
+    exit 1
+  fi
+}
+
+# Chrome Web Store access-token mint: pipes the refresh request into curl's
+# stdin config, never argv (/proc/<pid>/cmdline is world-readable to every
+# local process): same leak rule as sign mapping AMO_* to WEB_EXT_*.
+# Prints the raw JSON response for the caller to parse.
+# Usage: cws_mint_token <max-time> <client-id> <client-secret> <refresh-token>
+cws_mint_token() {
+  curl -sS --max-time "$1" -K - https://oauth2.googleapis.com/token <<EOF
+data-urlencode = "client_id=$2"
+data-urlencode = "client_secret=$3"
+data-urlencode = "refresh_token=$4"
+data-urlencode = "grant_type=refresh_token"
+EOF
+}
+
+# store.env holds every store credential these scripts use, and the publish
+# flow documents mode 600 - enforce it instead of trusting the operator:
+# a group- or world-readable copy leaks the keys. Exits the caller.
+check_store_env_mode() {
+  local mode
+  mode="$(stat -c '%a' "$1")"
+  if (( 8#$mode & 8#044 )); then
+    echo "$1 is group- or world-readable (mode $mode) but holds credentials: run chmod 600 $1" >&2
+    exit 1
+  fi
+}

@@ -240,6 +240,7 @@ Panel {
       seenFamilies: seen
     })
     if (!(root.bar && root.bar.shell
+      && typeof root.bar.shell.summon === "function"
       && root.bar.shell.summon(root.moduleName, payload) === true)) {
       Quickshell.execDetached(["omarchy-shell", "-q", "shell", "summon",
         root.moduleName, payload])
@@ -420,7 +421,15 @@ Panel {
       // tab's highlight badges follow the new list instead of the read
       // that happened to precede the first check.
       root.refreshInstalledPlugins()
-      root.lastCheckText = Qt.formatTime(new Date(), "hh:mm")
+      // Locale-aware clock: the shell's own language setting picks the
+      // format (digits and 12/24 h follow it), matching the formatLocale
+      // used everywhere else in the shell. Narrow spaces (12h locales join
+      // the dayPeriod with U+202F) are normalized to plain spaces: the
+      // shell's mono font lacks them, and the glyph fallback tallens the
+      // settings header's subtitle line a few px the moment a check lands.
+      root.lastCheckText = new Date().toLocaleTimeString(
+        I18n.formatLocale, { hour: "2-digit", minute: "2-digit" })
+        .replace(/[\u202f\u2009\u00a0]/g, " ")
       // Offer the update when a check finds a new eligible set: the
       // notification is how this widget "offers" anything (the button lives
       // in the settings panel). Unverified updates are not counted while
@@ -530,8 +539,13 @@ Panel {
   // Support list as rich text: installed names get the accent color. The
   // hex form is required because styled text carries no Color objects.
   function supportHtml(families, installed) {
-    var s = String(Color.accent).replace("#", "")
-    var hex = "#" + s.substring(s.length - 6)
+    // Strip the leading #, drop the alpha pair of the 8-digit form, and
+    // only accept a proper 6-digit hex; an unresolvable singleton (early
+    // theme init) falls back to neutral gray instead of a malformed `color:#`.
+    var s = String(Color.accent)
+    if (s.charAt(0) === "#") s = s.substring(1)
+    if (s.length === 8) s = s.substring(2)
+    var hex = /^[0-9a-fA-F]{6}$/.test(s) ? "#" + s : "#8c8c8c"
     return families.map(function (b) {
       var label = String(b.label)
       if (installed[b.key])
@@ -601,8 +615,13 @@ Panel {
   // commit the poll fetched and matched against the catalog's
   // verificationCommit; the worker pins verified updates to it and ignores
   // it for unverified ones (entries never carry a sha the poll did not see).
+  // Verified rows carry the pin the confirmation showed ("id:sha"). An
+  // unverified update is an explicit opt-in that follows the live tip, so
+  // its spec stays bare ("id:") and the worker takes the plain CLI update
+  // path (SECURITY.md rule 7).
   function updateSpec(p) {
-    return String(p.id) + ":" + (p.remote ? String(p.remote) : "")
+    return String(p.id) + ":" +
+      (p.verified === true && p.remote ? String(p.remote) : "")
   }
 
   // Worker specs for a whole list (the batch button).
@@ -776,8 +795,8 @@ Panel {
         // panel repaints from this list every 400ms, and without the
         // override the switch would flash back to the pre-toggle truth
         // while the CLI + list re-read are still in flight.
-        var pending = root.pendingToggle
-        var pendingHit = pending && String(pending.id || "") === id
+        var pending = root.pendingToggle[id]
+        var pendingHit = pending !== undefined
         var ver = (det && det.version) ? String(det.version) : (up ? String(up.installed || "") : String(item.version || ""))
         var stars = (det && det.stars !== undefined && det.stars !== null) ? Number(det.stars) : 0
         var hearts = (det && det.hearts !== undefined && det.hearts !== null) ? Number(det.hearts) : 0
@@ -900,7 +919,16 @@ Panel {
       "sh", root.settingsPayloadPath]
     // Quickshell Process exit notification: overridable onExited handler
     // (onFinished: is not a signal; assigning it fails the component load).
-    onExited: function (exitCode) { root.flushSettingsPayload() }
+    onExited: function (exitCode) {
+      if (exitCode !== 0) {
+        // Failed write: un-record the started text so the next scheduled
+        // republish retries the identical payload; re-flushing straight
+        // from here would busy-loop on a persistent failure.
+        root.settingsPayloadStarted = "\u0000"
+        return
+      }
+      root.flushSettingsPayload()
+    }
   }
   property string settingsPayloadWriteText: ""
   property string settingsPayloadStarted: "\u0000"
@@ -1066,6 +1094,11 @@ Panel {
           refused.push(pid)
           return
         }
+        // Verified rows arrive as "id:sha": the wizard pins the exact
+        // commit it showed, so a candidate that moved while the
+        // confirmation was open is refused. An empty pin is deliberate,
+        // not a bypass — unverified rows opt in to the live tip, and the
+        // legacy ids-only command has no entry in `pinned` at all.
         if (pinned[pid] && pinned[pid] !== String(cur.remote || "")) {
           moved.push(pid)
           return
@@ -1149,8 +1182,12 @@ Panel {
   property bool settingsCmdConsumePending: false
 
   function consumeSettingsCmd() {
-    root.settingsCmdConsumePending = true
-    if (!settingsCmdConsumeProc.running)
+    // Flag only when a rm is already in flight: that flag's whole job is to
+    // chain a consume that arrives mid-run, and setting it unconditionally
+    // made every consume rerun the (idempotent) rm a second time.
+    if (settingsCmdConsumeProc.running)
+      root.settingsCmdConsumePending = true
+    else
       settingsCmdConsumeProc.running = true
   }
 
@@ -1331,6 +1368,10 @@ Panel {
   // tab (every installed plugin's current section, not just the watched one).
   property string iconSection: ""
   property var pluginSections: ({})
+  // Set when a reload must be followed by a row rebuild (move-icon): the
+  // rows read pluginSections, so the rebuild may only run once parseIcon-
+  // Section has landed (FileView.reload is async).
+  property bool sectionsRefreshPending: false
   function parseIconSection(raw) {
     var map = ({})
     // Scan every section the shell knows, not just the classic trio:
@@ -1359,6 +1400,14 @@ Panel {
     root.pluginSections = map
     var id = root.watchState ? String(root.watchState.id) : ""
     root.iconSection = id ? (map[id] || "") : ""
+    // A move's rebuild waits for this map: refreshInstalledPlugins called
+    // straight after shellFile.reload() would rebuild rows from the PRE-move
+    // sections (the reload lands later). The 400ms snapshot republish then
+    // carries the corrected rows to the open Manage tab.
+    if (root.sectionsRefreshPending) {
+      root.sectionsRefreshPending = false
+      root.refreshInstalledPlugins()
+    }
   }
 
   function applyWatch(raw, fileGone) {
@@ -1544,9 +1593,11 @@ Panel {
     // back to the watched plugin's beacon name, then the id itself.
     var name = ""
     var list = root.installedPlugins
+    var enabledRow = false
     for (var i = 0; i < list.length; i++) {
       if (list[i] && String(list[i].id) === String(id)) {
         name = String(list[i].name || "")
+        enabledRow = list[i].enabled === true
         break
       }
     }
@@ -1555,17 +1606,25 @@ Panel {
     root.moveNotifyName = name !== "" ? name : String(id)
     moveProc.command = [
       "bash", "-c",
-      'omarchy bar move "$1" --section "$2" 2>/dev/null || omarchy bar put "$1" --section "$2" 2>/dev/null || omarchy plugin enable "$1" --section "$2"',
+      // The enable fallback only re-places an icon for a plugin that is
+      // already enabled: a failed move/put must never silently ENABLE a
+      // disabled plugin (SECURITY rule: placement is layout, not consent
+      // to activate). "$3" is the pre-resolved enabled flag.
+      'omarchy bar move "$1" --section "$2" 2>/dev/null || omarchy bar put "$1" --section "$2" 2>/dev/null || { [ "$3" = 1 ] && omarchy plugin enable "$1" --section "$2"; }',
       "bpm-move",
       String(id),
-      String(section)
+      String(section),
+      enabledRow ? "1" : "0"
     ]
     moveProc.running = true
   }
 
   // Enable / Disable is plugin state, not an install: the browser page's own
-  // buttons route the same way through the host, which runs the official CLI
-  // commands directly. The popup stays open and the status row refreshes.
+  // buttons route through the host, which validates the toggle against live
+  // state and the catalog and then summons the wizard - the host never runs
+  // a mutating CLI command itself. This popup's toggle is different: the
+  // click here is the desktop-side request, so it runs the official CLI
+  // straight away. The popup stays open and the status row refreshes.
   function setEnabledForWatch(activate) {
     if (!root.watchState || !/^[a-z0-9][a-z0-9.-]{0,127}$/.test(root.watchState.id || "")) return
     enabledProc.command = [
@@ -1585,8 +1644,19 @@ Panel {
   // wording (watchedName() would name the wrong plugin here). When the CLI
   // exits, the installed list re-reads and the panel republishes, so the
   // row's optimistic flip resolves to the real state either way.
+  // Copy an id-keyed pending map with one key set/overridden. Assigning the
+  // new object is what notifies the row bindings that read these maps;
+  // mutating the old one in place would not trigger any binding.
+  function withPending(map, id, value) {
+    var copy = ({})
+    for (var k in map) copy[k] = map[k]
+    copy[String(id)] = value
+    return copy
+  }
+
   function startSettingsToggle(info) {
-    root.pendingToggle = { id: info.id, enable: info.enable === true }
+    root.pendingToggle = root.withPending(root.pendingToggle, info.id,
+      { enable: info.enable === true })
     root.pendingToggleSettled = false
     settingsToggleInfo = info
     settingsToggleProc.command = ["omarchy", "plugin",
@@ -1613,7 +1683,8 @@ Panel {
       }
       if (!replaced) q.push(info)
       root.settingsToggleQueue = q
-      root.pendingToggle = { id: info.id, enable: info.enable }
+      root.pendingToggle = root.withPending(root.pendingToggle, info.id,
+        { enable: info.enable === true })
       root.pendingToggleSettled = false
       return
     }
@@ -1625,9 +1696,11 @@ Panel {
 
   property var settingsToggleQueue: []
   property var settingsToggleInfo: ({})
-  // In-flight panel enable/disable: {id, enable} while the CLI runs, and
-  // the flag that the CLI exited (the next list read is the truth and
-  // retires the override).
+  // In-flight panel enable/disable: id -> {enable} for every click whose
+  // CLI has not been truth-read yet (one runs, further clicks queue; a
+  // single slot made a second queued click drop the FIRST row's override,
+  // flashing its switch back mid-flight), and the flag that the CLI
+  // exited (the next list read is the truth and retires the overrides).
   property var pendingToggle: ({})
   property bool pendingToggleSettled: false
 
@@ -2117,11 +2190,13 @@ Panel {
       var name = root.moveNotifyName !== "" ? root.moveNotifyName : root.watchedName()
       var out = (String(moveProcOut.text || "") + "\n" + String(moveProcErr.text || "")).trim()
       shellFile.reload() // reflect the new section in the move buttons
-      // Rebuild the Manage-tab rows from the reloaded section map (the
+      // Rebuild the Manage-tab rows from the RELOADED section map (the
       // wizard's local patch is overwritten by the next snapshot republish,
       // so the truth must land in installedPlugins; on a failed move this
-      // restores the old section the same way).
-      root.refreshInstalledPlugins()
+      // restores the old section the same way). refreshInstalledPlugins()
+      // must not run here: the reload is async and the rows would capture
+      // the pre-move sections — parseIconSection consumes this flag.
+      root.sectionsRefreshPending = true
       if (exitCode === 0) {
         root.notify("Bar icon moved", name + "'s icon now sits in the " + root.sectionLabel(root.moveSection) + " section.")
       } else {
@@ -2200,19 +2275,23 @@ Panel {
     // indicator — accent pill anchored to the icon's top-right corner with a
     // bar-background border, bold caption*0.85 text in the theme background
     // tone (dark on the light accent; flips with the theme), "9+" cap,
-    // hidden at 0. It counts the updates the verification setting actually allows to
-    // apply (eligibleCount), not every outdated plugin.
+    // hidden at 0. It counts the updates the verification setting actually
+    // allows to apply (eligibleCount) in the accent tone; when outdated
+    // plugins exist but the verified-only setting holds every one of them
+    // back, the pill stays visible in the muted tone showing the held-back
+    // count, so the number does not silently disappear (ARCHITECTURE.md).
     Rectangle {
       id: updateBadge
-      visible: root.eligibleCount > 0
+      visible: root.updateCount > 0
       anchors.top: parent.top
       anchors.right: parent.right
       z: 10
-      readonly property string countText: root.eligibleCount > 9 ? "9+" : String(root.eligibleCount)
+      readonly property int shown: root.eligibleCount > 0 ? root.eligibleCount : root.updateCount
+      readonly property string countText: updateBadge.shown > 9 ? "9+" : String(updateBadge.shown)
       implicitWidth: Math.max(Style.space(14), updateBadgeText.implicitWidth + Style.space(6))
       implicitHeight: Style.space(14)
       radius: height / 2
-      color: Color.accent
+      color: root.eligibleCount > 0 ? Color.accent : Color.muted
       border.width: 1
       border.color: root.bar ? root.bar.background : "transparent"
 
@@ -2244,8 +2323,11 @@ Panel {
     readonly property bool hot: bwMouse.containsMouse
     signal clickedBw
 
-    width: bwLabel.implicitWidth + Style.space(28)
-    height: Style.space(30)
+    // Implicit sizing, not explicit width/height: the popup's instances sit
+    // in a GridLayout with Layout.fillWidth, and explicit size bindings fight
+    // the layout's negotiation (PiButton in Wizard.qml does the same).
+    implicitWidth: bwLabel.implicitWidth + Style.space(28)
+    implicitHeight: Style.space(30)
     radius: Style.cornerRadius
     color: !enabled ? "transparent"
       : primary || danger
@@ -2279,7 +2361,9 @@ Panel {
         to: 360
         duration: 900
         loops: Animation.Infinite
-        running: bwButton.spin
+        // shortcut: under reduce-motion the spin is off and the running
+        // state reads from the dimmed/disabled button only.
+        running: bwButton.spin && !Style.reduceMotion
         // Stopping mid-loop leaves the last animated angle on the label;
         // reset so the icon sits upright again once the check finishes.
         onRunningChanged: if (!running) bwLabel.rotation = 0
@@ -2312,14 +2396,6 @@ Panel {
     color: Util.alpha(Color.foreground, 0.75)
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
-  }
-
-  // Hairline separator dividing the settings panel into groups; a muted
-  // foreground alpha so it reads as a rule in any theme.
-  component BWRule: Rectangle {
-    width: settingsColumn.width
-    height: 1
-    color: Util.alpha(Color.foreground, 0.15)
   }
 
   PopupCard {
@@ -2424,7 +2500,9 @@ Panel {
               : "No plugin page is open in the browser"
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
-            color: Color.muted
+            // root.dim equivalent: muted on caption-sized text is marginal
+            // (~4.2:1); darker foreground sits above the 4.5:1 floor.
+            color: Qt.darker(Color.foreground, 1.45)
           }
         }
       }
@@ -2493,7 +2571,7 @@ Panel {
           visible: thumbBox.visible
             && (root.catalogLoading
                 || root.catalogThumb === ""
-                || thumbImage.status !== Image.Ready)
+                || thumbImage.status === Image.Loading)
 
           Rectangle {
             id: shimmerBand
@@ -2506,7 +2584,7 @@ Panel {
               GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0) }
             }
             SequentialAnimation on x {
-              running: thumbShimmer.visible
+              running: thumbShimmer.visible && !Style.reduceMotion
               loops: Animation.Infinite
               NumberAnimation {
                 from: -shimmerBand.width
@@ -2529,7 +2607,7 @@ Panel {
         visible: root.popupLive && root.catalogMeta !== ""
         text: root.catalogMeta
         font.pixelSize: Style.font.caption
-        color: Color.muted
+        color: Qt.darker(Color.foreground, 1.45)
       }
 
       BWLine {

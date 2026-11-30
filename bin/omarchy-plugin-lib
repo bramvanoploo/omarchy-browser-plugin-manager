@@ -1,8 +1,9 @@
 # shellcheck shell=bash
-# Shared helpers for the three PlugBrug workers (wizard worker, bar update
-# worker, bar uninstall worker): notification plumbing, sanitized rendering
-# of untrusted text, and the in-progress marker + running-stage summon
-# protocol. Sourced, never executed: each worker starts with
+# Shared helpers for the PlugBrug workers (wizard worker, bar update worker,
+# bar uninstall worker): notification plumbing, the plugin id grammar,
+# sanitized rendering of untrusted text, and the in-progress marker +
+# running-stage summon protocol. Sourced, never executed: each worker starts
+# with
 #   source "$(dirname -- "$0")/omarchy-plugin-lib"
 
 # Marker files record in-progress actions; owner-only from creation,
@@ -18,6 +19,19 @@ notify() {
 
 real_shell="${OMARCHY_PATH:-/usr/share/omarchy}/bin/omarchy-shell"
 command -v "$real_shell" >/dev/null 2>&1 || real_shell="$(command -v omarchy-shell 2>/dev/null || echo /usr/share/omarchy/bin/omarchy-shell)"
+
+# Plugin id grammar, in one place: the native host enforces the same shape
+# (PLUGIN_ID_RE there, ^[a-z0-9][a-z0-9.-]{0,127}$ plus the ".." path guard)
+# before anything reaches these workers, so an id accepted here and rejected
+# there (or the reverse) is a bug in both directions. Stricter arms: no
+# leading dot, no colon (specs arrive as "id:sha"), and the host's 128-char
+# cap, which the older inline patterns were missing.
+valid_plugin_id() {
+  case "$1" in
+    ''|[!a-z0-9]*|*[!a-z0-9.-]*|.*|*:*|*..*) return 1 ;;
+  esac
+  [ "${#1}" -le 128 ]
+}
 
 # Notification bodies must not carry control characters (a newline from a
 # CLI error could spoof extra notification lines) and must stay bounded.
