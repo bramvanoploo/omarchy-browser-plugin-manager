@@ -1,0 +1,69 @@
+name: tests
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The QML suites instantiate the real shell components (Wizard/BarWatch
+      # import qs.Ui / qs.Commons). Pin the tag matching the tested shell
+      # release (omarchy 4.5.0); bump together with the distro release.
+      - name: Fetch omarchy shell sources (qs.Ui / qs.Commons)
+        run: |
+          git clone --depth 1 --branch v4.5.0 --filter=blob:none --sparse \
+            https://github.com/omacom/omarchy.git .ci-shell
+          git -C .ci-shell sparse-checkout set shell/Ui shell/Commons
+
+      # Arch Linux to match the dev box: current Qt 6 (qmltestrunner, QuickTest)
+      # plus node/jq/git for the shell harnesses.
+      - name: Run all tests
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            archlinux:latest bash -euo pipefail -c '
+              pacman -Syu --noconfirm --needed \
+                base-devel cmake qt6-declarative git jq nodejs curl
+              git config --global user.name  ci
+              git config --global user.email ci@example.com
+              # qmltestrunner resolves the declared qs.* module names by
+              # directory layout, unlike quickshell -p.
+              mkdir -p test/imports/qs build/tests/reports/junit
+              ln -sfn /src/.ci-shell/shell/Ui      test/imports/qs/Ui
+              ln -sfn /src/.ci-shell/shell/Commons test/imports/qs/Commons
+              for t in test/*.sh; do
+                [ "$t" = test/lib.sh ] && continue
+                echo "::group::$t"
+                bash "$t"
+                echo "::endgroup::"
+              done
+              cmake -B test/stub/build -S test/stub \
+                -DCMAKE_BUILD_TYPE=RelWithDebInfo
+              cmake --build test/stub/build
+              # Arch's qt6-declarative has no /usr/bin alias for this one.
+              # Known harness noise: with plain qmltestrunner resolution, Qt
+              # >=6.10's built-in QtQuick `Color` object shadows the qs.Commons
+              # Color singleton, so color bindings log "assign [undefined] to
+              # QColor". quickshell resolves it correctly in production (no
+              # such warnings in the shell journal); the suites assert state,
+              # not colors, so this noise is expected.
+              QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input test \
+                -import /src/test/stub/qml -import /src/test/imports \
+                -o /src/build/tests/reports/junit/qmltests-ci.xml,junitxml
+              chown -R "$HOST_UID":"$HOST_GID" /src
+            '
+
+      - name: Upload QML JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qmltests-junit
+          path: build/tests/reports/junit/*.xml
+          if-no-files-found: ignore

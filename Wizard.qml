@@ -531,6 +531,9 @@ Item {
     pluginVersion = ""
     activePluginOpId = ""
     pluginActionStatus = ""
+    doneBeat.stop() // an in-flight beat would close() on the new summon
+    doneBanner.opacity = 0 // no fade-out: without this reset the empty
+    // banner (just the check glyph) leaks into every later open
     doneText = ""
 
     opened = true
@@ -3395,6 +3398,7 @@ Item {
       // action succeeds, closed with the overlay a beat later.
       BorderSurface {
         id: doneBanner
+        objectName: "doneBanner" // regression-test hook (tst_Wizard)
         visible: opacity > 0.01
         opacity: 0
         z: 10

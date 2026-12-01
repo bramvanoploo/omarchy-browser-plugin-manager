@@ -1,0 +1,4 @@
+module Quickshell
+classname QuickshellStubPlugin
+plugin quickshellstub
+Singleton 1.0 Singleton.qml
