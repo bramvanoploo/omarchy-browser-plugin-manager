@@ -35,12 +35,7 @@ catalog page, each card gains an icon-only Install/Uninstall button beside
 its "Copy install command" button; the site's own "Manual" and "Preview
 only" badges are never removed, but an installed plugin whose row sits
 behind origin gains an "UPDATE" corner ribbon and an up-to-date installed
-plugin an "INSTALLED" one. The extension adds an **Installed** source
-button to the catalog's source filter bar (beside the site's Built-in
-button): it hides not-installed cards and swaps the category chips for All
-plugins / Enabled / Disabled subfilters; the view survives reloads via a
-`source` URL parameter, and category filtering resumes when the view is
-switched off.
+plugin an "INSTALLED" one.
 
 **Bar-icon watcher mode**: while a plugin page is the active tab of a
 *focused* browser window, the extension renews a beacon with the local host
@@ -141,7 +136,7 @@ browser (extension)  ->  native messaging host  ->  shell IPC  ->  wizard overla
   the source manifest carries no Chrome-only
   `"key"` — Firefox flags it and the CWS dashboard rejects it). Buttons are
   injected on `plugin.html?id=...` (button groups) and the catalog
-  `index.html` (icon-only button plus the Installed source view) only when
+  `index.html` (icon-only button) only when
   a ping to the local host succeeds; on installable pages also only when
   the marketplace's own rule passes (`installAvailable &&
   upstreamCheckStatus !== "failed" && installCommand`). The button set

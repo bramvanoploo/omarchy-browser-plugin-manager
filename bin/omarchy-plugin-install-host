@@ -846,8 +846,10 @@ main() {
         # Batch report for the catalog page: every installed plugin in one
         # call, decorated with the cached update info (verification setting
         # applied). Plugins missing from the list are not installed. Built-in
-        # (first-party) plugins are included - the extension never offers to
-        # uninstall those, it needs them for its enabled/disabled counts.
+        # (first-party) plugins are included with their flags.
+        # shortcut: current extensions never read the first-party entries;
+        # they keep the Installed view of shipped extension 1.0.4-1.0.6
+        # working until the store update drops that view, then drop this too.
         all_status=$(plugin_list_json | jq -c \
           '[ (if type == "array" then . else [] end)[] | select(type == "object") | {id: .id, installed: true, enabled: (.enabled == true), barWidget: (((.kinds // []) | index("bar-widget")) != null), firstParty: (.firstParty == true)} ]' \
           2>/dev/null) || all_status="[]"

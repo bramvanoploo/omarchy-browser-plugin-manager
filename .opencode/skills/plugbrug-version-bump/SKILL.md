@@ -32,8 +32,9 @@ no longer rewrites source.
    `test/update-apply.sh`, `test/update-confirm-pin.sh`,
    `test/update-detection.sh`, `test/workers-regression.sh`,
    `test/host-action-validation.sh`, `test/extension-guards.sh`,
-   `test/installed-filter.sh`, `test/move-icon-fallback.sh`,
-   `test/plugin-page-swap.sh`.
+   `test/extension-catalog.sh`, `test/extension-content.sh`,
+   `test/extension-relay.sh`, `test/extension-util.sh`,
+   `test/move-icon-fallback.sh`, `test/plugin-page-swap.sh`.
 3. Commit the bump together with the regenerated `preview.png` in one commit
    (message convention: `chore(release): bump plugin and extension to X.Y.Z`).
 

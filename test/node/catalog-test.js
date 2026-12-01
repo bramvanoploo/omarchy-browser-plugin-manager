@@ -3,9 +3,8 @@
 // script. Runs the REAL catalog.js (with util.js first, like the manifest)
 // unmodified in a node vm over test/node/dom-shim.js: card decoration from
 // live host state, batch vs legacy status paths with TTL, the passive
-// (non-installable) card handling, the corner ribbons, the click guard, the
-// Installed source view (button, subfilters, counts, URL sync, cloned
-// cross-source stash) and the no-host no-op. No npm, no browser.
+// (non-installable) card handling, the corner ribbons, the click guard and
+// no implicit clipboard writes, and the no-host no-op. No npm, no browser.
 //
 // Usage: node test/node/catalog-test.js [repo-root]
 
@@ -25,6 +24,9 @@ const PLUGINS = {
       installAvailable: false, installCommand: "", upstreamCheckStatus: "ok", builtIn: true },
     { id: "ghost", name: "Ghost", repo: "https://github.com/example/ghost",
       installAvailable: false, installCommand: "", upstreamCheckStatus: "ok", builtIn: false },
+    { id: "fresh", name: "Fresh", repo: "https://github.com/example/fresh",
+      installAvailable: true, installCommand: "omarchy plugin install fresh",
+      upstreamCheckStatus: "ok", builtIn: false },
   ],
 };
 
@@ -56,20 +58,16 @@ function buildPage(dom) {
   const manualCard = el(dom, "article", { "data-card-plugin": "ghost" }, [
     el(dom, "span", { class: "plugin-card-actions" }, [spanText(dom, "card-install unavailable", "Manual")]),
   ]);
+  // not-installed installable card: keeps its copy button, gets an Install
+  // button (the pair the no-implicit-clipboard-write check runs against).
+  const freshCard = el(dom, "article", { "data-card-plugin": "fresh" }, [
+    el(dom, "span", { class: "plugin-card-actions" }, [
+      el(dom, "button", { class: "card-install", "data-copy-command": "", "data-plugin-id": "fresh" }),
+    ]),
+  ]);
   dom.document.body.append(el(dom, "div", {}, [
-    el(dom, "div", { id: "source-filters" }, [
-      el(dom, "button", { class: "source-button", "data-source": "community" }),
-      el(dom, "button", { class: "source-button", "data-source": "builtin" }),
-    ]),
-    el(dom, "div", { id: "category-filters" }, [
-      el(dom, "button", { class: "category-button", "data-cat": "ui" }),
-    ]),
-    el(dom, "div", { id: "plugin-grid" }, [hypeCard, builtinCard, manualCard]),
-    el(dom, "span", { id: "catalog-view-toggle" }),
+    el(dom, "div", { id: "plugin-grid" }, [hypeCard, builtinCard, manualCard, freshCard]),
   ]));
-  // browse-all toggle hidden: every card is already in the DOM (the real
-  // site ships this button; clickBrowseAll must then leave it alone).
-  dom.document.getElementById("catalog-view-toggle").hidden = true;
 }
 
 // Host stub router: tests edit dom.statusAll / dom.statusFor / dom.actionReply
@@ -117,7 +115,8 @@ async function main() {
   check("installed card gets a labelled Uninstall button",
     uninstall && uninstall.querySelector(".pi-card-label").textContent === "Uninstall" &&
     uninstall.classList.contains("pi-card-uninstall") && uninstall.classList.contains("pi-labelled"));
-  eq("the page copy button is replaced (removed)", dom.document.querySelectorAll("[data-copy-command]").length, 0);
+  eq("installed card's page copy button is replaced (removed)",
+    dom.document.querySelectorAll("[data-copy-command][data-plugin-id=hype]").length, 0);
   check("uninstall button wired to the plugin id",
     uninstall && uninstall.dataset.pluginId === "hype");
 
@@ -129,10 +128,6 @@ async function main() {
   check("not-installed non-installable card stays a plain Manual span",
     ghostCard.querySelector("span.card-install.unavailable") &&
     ghostCard.querySelectorAll(".pi-ribbon").length === 0);
-
-  const srcBtn = dom.document.querySelector("button[data-pi-installed-source]");
-  check("Installed source button appended to the source list", !!srcBtn);
-  eq("source button count badge counts installed + built-in", srcBtn.lastElementChild.textContent, "2");
 
   // ==== B. card action click guard + host messaging ====
   const sentBefore = dom.sent.length;
@@ -156,6 +151,18 @@ async function main() {
   eq("the reason reverts to the tooltip original after 5s",
     uninstall.querySelector(".control-tooltip").textContent, "Uninstall directly");
   dom.actionReply = null;
+
+  // SEC: an install click must never auto-click the card's site copy button
+  // (a cancelled wizard would still have left the command on the clipboard).
+  const freshCopy = dom.document.querySelector('button[data-copy-command][data-plugin-id=fresh]');
+  const freshInstall = dom.document.querySelector('article[data-card-plugin=fresh] button[data-pi-state=install]');
+  check("not-installed card keeps its copy button next to the extension Install button",
+    !!freshCopy && !!freshInstall);
+  let copyClicks = 0;
+  freshCopy.addEventListener("click", () => copyClicks++);
+  freshInstall.dispatchEvent({ type: "click", isTrusted: true });
+  await dom.flush();
+  eq("install click never clicks the site copy button", copyClicks, 0);
 
   // ==== C. makeCardButton states (label/icon/tone per live state) ====
   const plugin = CAT.getPluginsById().get("hype");
@@ -228,85 +235,7 @@ async function main() {
   check("and flips back to Uninstall when it reappears",
     !!dom.document.querySelector("button[data-pi-state=uninstall][data-plugin-id=hype]"));
 
-  // ==== F. Installed source view: button, counts, subfilters, stash, URL ====
-  // (setInstalledFilter advances on sandbox zero-delay ticks: drive it with
-  // flush(), never await, or the manual clock deadlocks on its nextTick.)
-  CAT.setInstalledFilter(true);
-  await dom.flush();
-  eq("view is on", CAT.getFilter(), true);
-  eq("URL mirrors the view", dom.location.search, "?source=installed");
-  check("source button marked active", srcBtn.classList.contains("active") && srcBtn.getAttribute("aria-pressed") === "true");
-  eq("subfilters rendered", dom.document.querySelectorAll("#category-filters button[data-pi-subfilter]").length, 3);
-  eq("subfilter All count", dom.document.querySelector('button[data-pi-subfilter="all"]').lastElementChild.textContent, "2");
-  eq("subfilter Enabled count", dom.document.querySelector('button[data-pi-subfilter="enabled"]').lastElementChild.textContent, "1");
-  eq("subfilter Disabled count", dom.document.querySelector('button[data-pi-subfilter="disabled"]').lastElementChild.textContent, "1");
-  check("site category chip hidden while Installed is active",
-    dom.document.querySelector("#category-filters .category-button[data-cat]").classList.contains("pi-filter-hidden"));
-  eq("other source's installed cards cloned into the grid", dom.document.querySelectorAll("#plugin-grid [data-pi-stash]").length, 2);
-  check("clones carry no dead buttons (listeners die with clones)",
-    dom.document.querySelectorAll("[data-pi-stash] button.pi-card-button").length === 0);
-  check("clone of the removed-button card got the Manual placeholder back",
-    !!dom.document.querySelector('[data-pi-stash][data-card-plugin="hype"] span.card-install'));
-
-  // active state is single-select: the site's own buttons lose their mark
-  const communityBtn = dom.document.querySelector('#source-filters button[data-source="community"]');
-  communityBtn.classList.add("active");
-  CAT.ensureInstalledButton();
-  check("site source button loses active mark while Installed owns it",
-    !communityBtn.classList.contains("active") && communityBtn.getAttribute("aria-pressed") === "false");
-
-  // subfilter switch hides the mismatching cards (originals AND clones)
-  dom.document.querySelector('button[data-pi-subfilter="disabled"]').click();
-  await dom.flush();
-  eq("Disabled sub: enabled hype hidden in both copies",
-    dom.document.querySelectorAll('article[data-card-plugin="hype"].pi-filter-hidden').length, 2);
-  eq("Disabled sub: disabled built-in woonerf visible in both copies",
-    dom.document.querySelectorAll('article[data-card-plugin="woonerf"]:not(.pi-filter-hidden)').length, 2);
-  dom.document.querySelector('button[data-pi-subfilter="all"]').click();
-  await dom.flush();
-  eq("All sub: installed cards visible again",
-    dom.document.querySelectorAll('article[data-card-plugin="hype"]:not(.pi-filter-hidden)').length, 2);
-  check("not-installed ghost stays hidden in the Installed view",
-    dom.document.querySelector("article[data-card-plugin=ghost]").classList.contains("pi-filter-hidden"));
-
-  CAT.setInstalledFilter(false);
-  await dom.flush();
-  eq("URL cleared on exit", dom.location.search, "");
-  eq("subfilters removed on exit", dom.document.querySelectorAll("button[data-pi-subfilter]").length, 0);
-  eq("cloned stash cards removed from the grid", dom.document.querySelectorAll("[data-pi-stash]").length, 0);
-  check("category chip visible again",
-    !dom.document.querySelector("#category-filters .category-button[data-cat]").classList.contains("pi-filter-hidden"));
-  check("ghost unhidden after leaving the Installed view",
-    !dom.document.querySelector("article[data-card-plugin=ghost]").classList.contains("pi-filter-hidden"));
-
-  // re-activating reuses the cached harvest (cheap second entry)
-  CAT.setInstalledFilter(true);
-  await dom.flush();
-  eq("cached stash re-appended on second entry", dom.document.querySelectorAll("#plugin-grid [data-pi-stash]").length, 2);
-  CAT.setInstalledFilter(false);
-  await dom.flush();
-
-  // ==== G. URL-driven entry/exit (shared/reloaded/back navigations) ====
-  dom.history.replaceState(null, "", "/?source=installed");
-  CAT.syncFilterFromUrl();
-  await dom.flush();
-  eq("source=installed URL turns the view on", CAT.getFilter(), true);
-  dom.history.replaceState(null, "", "/?source=builtin");
-  CAT.syncFilterFromUrl();
-  await dom.flush();
-  eq("site source rewrite turns the view off", CAT.getFilter(), false);
-  eq("the site source is remembered", CAT.currentSource(), "builtin");
-  dom.history.replaceState(null, "", "/");
-  CAT.syncFilterFromUrl();
-  await dom.flush();
-  eq("parameter-less URL leaves the view off", CAT.getFilter(), false);
-
-  // ensureInstalledButton is idempotent (site re-renders call scan often)
-  CAT.ensureInstalledButton();
-  CAT.ensureInstalledButton();
-  eq("exactly one Installed source button", dom.document.querySelectorAll("button[data-pi-installed-source]").length, 1);
-
-  // ==== H. no host: everything stays untouched ====
+  // ==== F. no host: everything stays untouched ====
   const d3 = makeSandbox();
   buildPage(d3);
   d3.catalog = PLUGINS;
@@ -315,11 +244,9 @@ async function main() {
   loadCatalog(d3, ROOT);
   await d3.flush();
   check("no host: no style injection", !d3.document.getElementById("pi-catalog-styles"));
-  check("no host: no installed source button",
-    !d3.document.querySelector("button[data-pi-installed-source]"));
   check("no host: no card decoration", !d3.document.querySelector("button[data-pi-state]"));
 
-  // ==== I. catalog fetch failure: no decoration, retry-safe ====
+  // ==== G. catalog fetch failure: no decoration, retry-safe ====
   const d4 = makeSandbox();
   buildPage(d4);
   d4.catalog = PLUGINS;

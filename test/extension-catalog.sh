@@ -3,9 +3,7 @@
 # (browser/extension/catalog.js): card decoration from live host state
 # (batch status_all snapshot vs legacy per-plugin probes with TTL), the
 # passive non-installable card handling, corner ribbons, the trusted-click
-# guard, and the Installed source view (source button, enabled/disabled
-# subfilters, counts, URL sync, cross-source cloned stash) plus the
-# no-host no-op.
+# guard and no implicit clipboard writes, plus the no-host no-op.
 #
 # The real catalog.js (with util.js first, like the manifest) runs unmodified
 # inside a node `vm` over a minimal DOM shim (test/node/dom-shim.js) - no

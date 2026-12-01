@@ -44,14 +44,8 @@ function loadCatalog(dom, root) {
   runExposed(dom, `${root}/browser/extension/catalog.js`, "CAT", [
     "init", "scan", "scheduleScan", "syncRendered", "syncOnce", "refreshStatuses",
     "isInstalled", "wireCardAction", "cardFor", "updateStatusFor", "passiveRibbonKind",
-    "passiveSpanFor", "passiveCardControl", "makeCardButton", "pluginIsInstalled",
-    "pluginEnabled", "currentSource", "installedCounts", "installedCardVisible",
-    "applyInstalledFilter", "syncInstalledUrl", "harvestOtherSource",
-    "setInstalledFilter", "syncFilterFromUrl", "ensureInstalledButton",
-    "ensureInstalledSubfilters",
+    "passiveSpanFor", "passiveCardControl", "makeCardButton",
   ], [
-    "getFilter: () => installedFilter",
-    "getSub: () => installedSub",
     "getStatuses: () => statuses",
     "getLegacy: () => legacyStatuses",
     "getPluginsById: () => pluginsById",
