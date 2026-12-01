@@ -10,6 +10,20 @@
 #
 # NOTE: Sourcing this file intentionally never touches PATH. Only an explicit call
 # to setup_shims() will prepend $SHIMBIN to PATH.
+#
+# Running the QML suites (tst_Wizard.qml / tst_BarWatch.qml) locally needs the
+# shell's qs.Ui / qs.Commons modules on disk, same as CI does (see
+# .github/workflows/tests.yml):
+#   git clone --depth 1 -b v4.5.0 --filter=blob:none --sparse \
+#     https://github.com/omacom/omarchy.git .ci-shell
+#   git -C .ci-shell sparse-checkout set shell/Ui shell/Commons
+#   mkdir -p test/imports/qs
+#   ln -sfn "$PWD/.ci-shell/shell/Ui"      test/imports/qs/Ui
+#   ln -sfn "$PWD/.ci-shell/shell/Commons" test/imports/qs/Commons
+#   cmake -B test/stub/build -S test/stub && cmake --build test/stub/build
+#   QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input test \
+#     -import "$PWD/test/stub/qml" -import "$PWD/test/imports"
+# On an omarchy dev box the symlinks may instead point at /usr/share/omarchy/shell.
 
 FAILURES=0
 

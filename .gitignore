@@ -1,5 +1,10 @@
 dist/
 dist/signed/
+.opencode/
+build/
+test/imports/
+test/stub/qml/**/libquickshellstub*.so
+.ci-shell/
 browser/extension/.amo-upload-uuid
 .env
 chrome-key.pem

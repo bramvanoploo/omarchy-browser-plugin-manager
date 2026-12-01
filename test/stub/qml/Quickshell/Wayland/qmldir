@@ -1,0 +1,3 @@
+module Quickshell.Wayland
+classname QuickshellStubPlugin
+plugin quickshellstub
