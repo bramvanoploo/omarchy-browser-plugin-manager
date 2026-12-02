@@ -13,10 +13,13 @@ git config --global user.name  ci
 git config --global user.email ci@example.com
 
 # qmltestrunner resolves the declared qs.* module names by directory
-# layout, unlike quickshell -p.
-mkdir -p test/imports/qs build/tests/reports/junit
-ln -sfn /src/.ci-shell/shell/Ui      test/imports/qs/Ui
-ln -sfn /src/.ci-shell/shell/Commons test/imports/qs/Commons
+# layout, unlike quickshell -p. Copies, not symlinks: the marketplace
+# validator rejects symlinks inside a plugin folder (same recipe as
+# setup_qs_imports in test/lib.sh).
+QS_SHELL_SRC=/src/.ci-shell/shell
+. test/lib.sh
+setup_qs_imports
+mkdir -p build/tests/reports/junit
 
 for t in test/*.sh; do
   [ "$t" = test/lib.sh ] && continue
@@ -30,12 +33,13 @@ cmake -B test/stub/build -S test/stub \
 cmake --build test/stub/build
 
 # Arch's qt6-declarative has no /usr/bin alias for this one.
-# Known harness noise: with plain qmltestrunner resolution, Qt
-# >=6.10's built-in QtQuick `Color` object shadows the qs.Commons
-# Color singleton, so color bindings log "assign [undefined] to
-# QColor". quickshell resolves it correctly in production (no
-# such warnings in the shell journal); the suites assert state,
-# not colors, so this noise is expected.
+# Known harness noise: the pinned qs.Ui/Style internals still reference the
+# bare Color singleton, which Qt >=6.10's built-in QtQuick `Color` object
+# shadows under plain qmltestrunner resolution, so those bindings log
+# "assign [undefined] to QColor". The plugin's own files use Commons.Color
+# (see the import comment in BarWatch.qml); quickshell resolves everything
+# correctly in production (no such warnings in the shell journal), and the
+# suites assert state, not colors.
 QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input test \
   -import /src/test/stub/qml -import /src/test/imports \
   -o /src/build/tests/reports/junit/qmltests-ci.xml,junitxml

@@ -3,6 +3,9 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+// Qt 6.12 (Omarchy 4.5+) declares its own QtQuick Color type that shadows
+// the bare qs.Commons Color singleton, so color lookups need the alias.
+import qs.Commons as Commons
 import qs.Ui
 
 // Omarchy PlugBrug bar widget (watcher mode).
@@ -64,6 +67,12 @@ Panel {
 
   readonly property string managerId: "bramvanoploo.omarchy-browser-plugin-manager"
   readonly property string marketplaceUrl: "https://plugins.omarchy.org/"
+  // qs.Ui's Panel does not lift the bar geometry the way BarWidget does;
+  // mirror it from the injected bar facade so the slot adapts to top/bottom
+  // and left/right bars, and declare fixedEdge so the host injects it.
+  readonly property bool vertical: bar ? bar.vertical : false
+  readonly property int barSize: bar ? bar.barSize : Style.bar.sizeHorizontal
+  property string fixedEdge: "center"
   // Must match the beacon interval/staleness in the host and extension:
   // a live beacon renews every 5s, so 12s without a renewal means gone
   // (that is the browser-killed path). An app switch marks the record
@@ -542,7 +551,7 @@ Panel {
     // Strip the leading #, drop the alpha pair of the 8-digit form, and
     // only accept a proper 6-digit hex; an unresolvable singleton (early
     // theme init) falls back to neutral gray instead of a malformed `color:#`.
-    var s = String(Color.accent)
+    var s = String(Commons.Color.accent)
     if (s.charAt(0) === "#") s = s.substring(1)
     if (s.length === 8) s = s.substring(2)
     var hex = /^[0-9a-fA-F]{6}$/.test(s) ? "#" + s : "#8c8c8c"
@@ -2249,7 +2258,7 @@ Panel {
     // The inherited default is the bar's urgent (red) role; this widget's
     // "lit up" state is an accent highlight, matching the accent update pill
     // and the panel's accent styling, so follow the theme accent.
-    activeColor: Color.accent
+    activeColor: Commons.Color.accent
     // Static hint pointing at the settings entry points (right click on the
     // icon, or the Settings button in the left-click popup). Update counts
     // stay visible through the accent badge above.
@@ -2291,7 +2300,7 @@ Panel {
       implicitWidth: Math.max(Style.space(14), updateBadgeText.implicitWidth + Style.space(6))
       implicitHeight: Style.space(14)
       radius: height / 2
-      color: root.eligibleCount > 0 ? Color.accent : Color.muted
+      color: root.eligibleCount > 0 ? Commons.Color.accent : Commons.Color.muted
       border.width: 1
       border.color: root.bar ? root.bar.background : "transparent"
 
@@ -2299,7 +2308,7 @@ Panel {
         id: updateBadgeText
         anchors.centerIn: parent
         text: updateBadge.countText
-        color: Color.background
+        color: Commons.Color.background
         font.family: root.bar ? root.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.caption * 0.85
         font.bold: true
@@ -2307,8 +2316,12 @@ Panel {
     }
   }
 
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  // Resolve the slot footprint from this root's own vertical/barSize
+  // mirrors (above), the same formula qs.Ui's WidgetButton uses for its
+  // fixed -1 sentinels: the slot spans the full bar thickness on the
+  // axis across the bar.
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
 
   component BWButton: BorderSurface {
     id: bwButton
@@ -2318,8 +2331,8 @@ Panel {
     property bool danger: false
     property bool spin: false
     readonly property color tone: danger
-      ? (root.bar ? root.bar.urgent : Color.urgent)
-      : Color.accent
+      ? (root.bar ? root.bar.urgent : Commons.Color.urgent)
+      : Commons.Color.accent
     readonly property bool hot: bwMouse.containsMouse
     signal clickedBw
 
@@ -2332,10 +2345,10 @@ Panel {
     color: !enabled ? "transparent"
       : primary || danger
         ? (hot ? Util.alpha(tone, 0.2) : Util.alpha(tone, 0.12))
-        : (hot ? Util.alpha(Color.foreground, 0.12) : Util.alpha(Color.foreground, 0.05))
+        : (hot ? Util.alpha(Commons.Color.foreground, 0.12) : Util.alpha(Commons.Color.foreground, 0.05))
     borderSpec: Border.flat(enabled
-      ? (primary || danger ? tone : Util.alpha(Color.foreground, 0.3))
-      : Util.alpha(Color.foreground, 0.2),
+      ? (primary || danger ? tone : Util.alpha(Commons.Color.foreground, 0.3))
+      : Util.alpha(Commons.Color.foreground, 0.2),
       1)
 
     Text {
@@ -2343,8 +2356,8 @@ Panel {
       anchors.centerIn: parent
       text: bwButton.label
       color: bwButton.enabled
-        ? (bwButton.primary || bwButton.danger ? bwButton.tone : Color.foreground)
-        : Util.alpha(Color.foreground, 0.35)
+        ? (bwButton.primary || bwButton.danger ? bwButton.tone : Commons.Color.foreground)
+        : Util.alpha(Commons.Color.foreground, 0.35)
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
       font.bold: bwButton.primary || bwButton.danger
@@ -2393,7 +2406,7 @@ Panel {
     width: popupColumn.width
     wrapMode: Text.Wrap
     textFormat: Text.PlainText
-    color: Util.alpha(Color.foreground, 0.75)
+    color: Util.alpha(Commons.Color.foreground, 0.75)
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
   }
@@ -2439,7 +2452,7 @@ Panel {
           font.family: Style.font.family
           font.pixelSize: Math.max(Style.font.heading,
             Math.round(bwHeaderTextCol.implicitHeight))
-          color: Color.accent
+          color: Commons.Color.accent
           anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -2459,7 +2472,7 @@ Panel {
               font.family: Style.font.family
               font.pixelSize: Style.font.title
               font.bold: true
-              color: Color.foreground
+              color: Commons.Color.foreground
               elide: Text.ElideRight
               width: Math.min(implicitWidth, Math.max(Style.space(40), parent.width - (root.headerVersion !== "" ? bwHeaderVersionPill.width + Style.space(8) : 0)))
               anchors.verticalCenter: parent.verticalCenter
@@ -2472,8 +2485,8 @@ Panel {
               height: Style.space(18)
               width: bwHeaderVersionText.implicitWidth + Style.space(12)
               radius: Style.cornerRadius > 0 ? 4 : 0
-              color: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.15)
-              border.color: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.4)
+              color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+              border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.4)
               border.width: 1
 
               Text {
@@ -2483,7 +2496,7 @@ Panel {
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 font.bold: true
-                color: Color.accent
+                color: Commons.Color.accent
               }
             }
           }
@@ -2502,7 +2515,7 @@ Panel {
             font.pixelSize: Style.font.caption
             // root.dim equivalent: muted on caption-sized text is marginal
             // (~4.2:1); darker foreground sits above the 4.5:1 floor.
-            color: Qt.darker(Color.foreground, 1.45)
+            color: Qt.darker(Commons.Color.foreground, 1.45)
           }
         }
       }
@@ -2513,8 +2526,8 @@ Panel {
           x: -Style.space(24)
           width: popup.width
           height: 1
-          color: Qt.rgba(Color.foreground.r, Color.foreground.g,
-            Color.foreground.b, 0.18)
+          color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g,
+            Commons.Color.foreground.b, 0.18)
         }
       }
 
@@ -2536,8 +2549,8 @@ Panel {
           ? Math.round((width - 2) * Math.min(root.catalogThumbNative, root.catalogThumbRatio)) + 2
           : 0
         radius: Style.cornerRadius
-        color: Util.alpha(Color.foreground, 0.05)
-        border.color: Util.alpha(Color.foreground, 0.15)
+        color: Util.alpha(Commons.Color.foreground, 0.05)
+        border.color: Util.alpha(Commons.Color.foreground, 0.15)
         border.width: 1
         clip: true
 
@@ -2580,7 +2593,7 @@ Panel {
             gradient: Gradient {
               orientation: Gradient.Horizontal
               GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0) }
-              GradientStop { position: 0.5; color: Util.alpha(Color.foreground, 0.07) }
+              GradientStop { position: 0.5; color: Util.alpha(Commons.Color.foreground, 0.07) }
               GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0) }
             }
             SequentialAnimation on x {
@@ -2607,7 +2620,7 @@ Panel {
         visible: root.popupLive && root.catalogMeta !== ""
         text: root.catalogMeta
         font.pixelSize: Style.font.caption
-        color: Qt.darker(Color.foreground, 1.45)
+        color: Qt.darker(Commons.Color.foreground, 1.45)
       }
 
       BWLine {
@@ -2628,8 +2641,8 @@ Panel {
           x: -Style.space(24)
           width: popup.width
           height: 1
-          color: Qt.rgba(Color.foreground.r, Color.foreground.g,
-            Color.foreground.b, 0.18)
+          color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g,
+            Commons.Color.foreground.b, 0.18)
         }
       }
 

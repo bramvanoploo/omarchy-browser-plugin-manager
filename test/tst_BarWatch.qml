@@ -13,6 +13,23 @@ Item {
         BarWatch {}
     }
 
+    // Stand-in for the host's PluginBarApi facade (scalar properties only;
+    // the panel's function calls are guarded and never run in these tests).
+    Component {
+        id: mockBar
+        QtObject {
+            property bool vertical: true
+            property int barSize: 40
+            property color foreground: "#ffffff"
+            property color barForeground: "#ffffff"
+            property color background: "#000000"
+            property color urgent: "#ff0000"
+            property string fontFamily: "monospace"
+            property string position: "left"
+            property bool foregroundAnimationEnabled: true
+        }
+    }
+
     TestCase {
         name: "BarWatchTests"
         when: windowShown
@@ -63,6 +80,28 @@ Item {
             compare(Object.keys(barwatch.pluginSections).length, 0)
             compare(barwatch.sectionsRefreshPending, false)
             compare(barwatch.managerVersion, "")
+        }
+
+        // Bar geometry mirrors (qs.Ui's Panel does not lift them like
+        // BarWidget does) and the orientation-driven slot footprint they
+        // produce: a left/right bar slot spans the full bar thickness in
+        // width, a top/bottom bar slot in height.
+        function test_barGeometryAndFootprint() {
+            let barwatch = createTemporaryObject(barWatchComponent, root)
+            verify(!!barwatch, "Component exists")
+            compare(barwatch.vertical, false)
+            compare(barwatch.fixedEdge, "center")
+
+            let bar = createTemporaryObject(mockBar, root)
+            verify(!!bar, "Mock bar exists")
+            barwatch.bar = bar
+            compare(barwatch.vertical, true)
+            compare(barwatch.barSize, 40)
+            compare(barwatch.implicitWidth, 40)
+
+            bar.vertical = false
+            compare(barwatch.vertical, false)
+            compare(barwatch.implicitHeight, 40)
         }
 
         function test_writeKnobs() {
