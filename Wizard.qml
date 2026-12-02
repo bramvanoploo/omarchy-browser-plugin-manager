@@ -4,6 +4,9 @@ import Quickshell.Wayland
 import QtQuick
 import QtQuick.Controls
 import qs.Commons
+// Qt 6.12 (Omarchy 4.5+) declares its own QtQuick Color type that shadows
+// the bare qs.Commons Color singleton, so color lookups need the alias.
+import qs.Commons as Commons
 import qs.Ui
 
 // Omarchy PlugBrug wizard overlay.
@@ -40,13 +43,13 @@ import qs.Ui
 Item {
   id: root
 
-  readonly property color foreground: Color.foreground
-  readonly property color accent: Color.accent
-  readonly property color dim: Qt.darker(Color.foreground, 1.45)
+  readonly property color foreground: Commons.Color.foreground
+  readonly property color accent: Commons.Color.accent
+  readonly property color dim: Qt.darker(Commons.Color.foreground, 1.45)
   // urgent (#a55555) on the card background is ~3.8:1: too low for text at
   // body/caption size, so danger copy uses a lightened variant while the
   // raw tone keeps marking borders and fills.
-  readonly property color dangerText: Qt.lighter(Color.urgent, 1.45)
+  readonly property color dangerText: Qt.lighter(Commons.Color.urgent, 1.45)
   readonly property string fontFamily: Style.font.family
   property string activePluginOpId: ""
   property string pluginActionStatus: ""
@@ -427,7 +430,7 @@ Item {
     return h.length === 1 ? "0" + h : h
   }
   readonly property string accentCss: "#"
-    + cssHexChannel(Color.accent.r) + cssHexChannel(Color.accent.g) + cssHexChannel(Color.accent.b)
+    + cssHexChannel(Commons.Color.accent.r) + cssHexChannel(Commons.Color.accent.g) + cssHexChannel(Commons.Color.accent.b)
   // href and label can be remote-catalog text (pluginRepo), so both are
   // HTML-escaped: a quote or angle bracket in a catalog name must render as
   // text, not break out of the anchor. openUrl is the actual gate for
@@ -2487,8 +2490,8 @@ Item {
     property bool danger: false
     property bool active: false
     readonly property color tone: danger
-      ? Color.urgent
-      : primary ? Color.accent : Color.foreground
+      ? Commons.Color.urgent
+      : primary ? Commons.Color.accent : Commons.Color.foreground
     // Text/icon colour: danger copy is lightened for card-background
     // contrast (root.dangerText); border and fill keep the raw tone.
     readonly property color textTone: danger ? root.dangerText : tone
@@ -2515,17 +2518,17 @@ Item {
     height: implicitHeight
     radius: Style.cornerRadius
     color: active
-      ? Util.alpha(Color.accent, 0.25)
+      ? Util.alpha(Commons.Color.accent, 0.25)
       : focused
-        ? Util.alpha(Color.accent, 0.15)
+        ? Util.alpha(Commons.Color.accent, 0.15)
         : (!enabled ? "transparent"
           : primary || danger
             ? (hot ? Util.alpha(tone, 0.2) : Util.alpha(tone, 0.12))
-            : (hot ? Util.alpha(Color.foreground, 0.12) : Util.alpha(Color.foreground, 0.05)))
-    borderSpec: Border.flat(active || focused ? Color.accent
+            : (hot ? Util.alpha(Commons.Color.foreground, 0.12) : Util.alpha(Commons.Color.foreground, 0.05)))
+    borderSpec: Border.flat(active || focused ? Commons.Color.accent
       : (enabled
-        ? (primary || danger ? tone : Util.alpha(Color.foreground, 0.3))
-        : Util.alpha(Color.foreground, 0.2)),
+        ? (primary || danger ? tone : Util.alpha(Commons.Color.foreground, 0.3))
+        : Util.alpha(Commons.Color.foreground, 0.2)),
       1)
 
     // Row, not a lone centered Text, so an iconText glyph can sit left of
@@ -2540,10 +2543,10 @@ Item {
         visible: piButton.iconText !== ""
         anchors.verticalCenter: piButtonRow.verticalCenter
         text: piButton.iconText
-        color: piButton.active ? Color.accent
+        color: piButton.active ? Commons.Color.accent
           : (piButton.enabled
-            ? (piButton.primary || piButton.danger ? piButton.textTone : Color.foreground)
-            : Util.alpha(Color.foreground, 0.35))
+            ? (piButton.primary || piButton.danger ? piButton.textTone : Commons.Color.foreground)
+            : Util.alpha(Commons.Color.foreground, 0.35))
         font.family: Style.font.family
         font.pixelSize: Style.font.icon
       }
@@ -2551,10 +2554,10 @@ Item {
         id: labelText
         anchors.verticalCenter: piButtonRow.verticalCenter
         text: piButton.label
-        color: piButton.active ? Color.accent
+        color: piButton.active ? Commons.Color.accent
           : (piButton.enabled
-            ? (piButton.primary || piButton.danger ? piButton.textTone : Color.foreground)
-            : Util.alpha(Color.foreground, 0.35))
+            ? (piButton.primary || piButton.danger ? piButton.textTone : Commons.Color.foreground)
+            : Util.alpha(Commons.Color.foreground, 0.35))
         font.family: Style.font.family
         font.pixelSize: piButton.labelPixelSize
         font.bold: piButton.primary || piButton.danger || piButton.active
@@ -2607,7 +2610,7 @@ Item {
     property bool spin: false
     property bool active: false
     property real iconSize: Style.font.body + 2
-    property color tone: Color.foreground
+    property color tone: Commons.Color.foreground
     signal clickedPi
 
     // Keyboard operation and naming: the tooltip text is the button's
@@ -2627,21 +2630,21 @@ Item {
     radius: Style.cornerRadius
     padding: 0
     color: active
-      ? Util.alpha(Color.accent, 0.25)
+      ? Util.alpha(Commons.Color.accent, 0.25)
       : (piIconMouse.containsMouse || piIconBtn.activeFocus
-        ? Style.hoverFillFor(Color.foreground, tone) : "transparent")
+        ? Style.hoverFillFor(Commons.Color.foreground, tone) : "transparent")
     borderSpec: active
-      ? Border.flat(Color.accent, 1)
+      ? Border.flat(Commons.Color.accent, 1)
       : Border.controlSpec(piIconBtn.activeFocus
         ? "focus"
-        : (piIconMouse.containsMouse ? "hover-cursor" : "normal"), Color.foreground, tone)
+        : (piIconMouse.containsMouse ? "hover-cursor" : "normal"), Commons.Color.foreground, tone)
 
     Text {
       id: piIconBtnText
       anchors.centerIn: parent
       text: piIconBtn.iconText
       color: piIconBtn.enabled ? piIconBtn.tone
-        : Util.alpha(Color.foreground, 0.35)
+        : Util.alpha(Commons.Color.foreground, 0.35)
       font.family: Style.font.family
       font.pixelSize: piIconBtn.iconSize
       transformOrigin: Item.Center
@@ -2683,7 +2686,7 @@ Item {
     width: parent ? Math.min(parent.width, Style.font.body * 40) : 0
     wrapMode: Text.Wrap
     textFormat: Text.PlainText
-    color: Util.alpha(Color.foreground, 0.75)
+    color: Util.alpha(Commons.Color.foreground, 0.75)
     font.family: Style.font.family
     font.pixelSize: Style.font.body
   }
@@ -2694,7 +2697,7 @@ Item {
   component PiRule: Rectangle {
     width: parent ? parent.width : 0
     height: 1
-    color: Util.alpha(Color.foreground, 0.15)
+    color: Util.alpha(Commons.Color.foreground, 0.15)
   }
 
   // RichText line with clickable <a href> links; activation opens the URL
@@ -2704,7 +2707,7 @@ Item {
     width: parent ? parent.width : 0
     wrapMode: Text.Wrap
     textFormat: Text.RichText
-    color: Util.alpha(Color.foreground, 0.75)
+    color: Util.alpha(Commons.Color.foreground, 0.75)
     font.family: Style.font.family
     font.pixelSize: Style.font.body
     property bool closeOnActivate: false
@@ -2722,7 +2725,7 @@ Item {
     width: parent ? parent.width : 0
     wrapMode: Text.Wrap
     textFormat: Text.RichText
-    color: Color.muted
+    color: Commons.Color.muted
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
   }
@@ -2758,7 +2761,7 @@ Item {
                       height: implicitHeight
                       color: Util.alpha(root.foreground, 0.03)
                       borderSpec: (safeRow.updateAvailable || safeRow.updatable)
-                        ? Border.flat(Color.accent, 1)
+                        ? Border.flat(Commons.Color.accent, 1)
                         : (Boolean(safeRow.installed || safeRow.version) ? Border.flat(Util.alpha(root.foreground, 0.16), 1) : Border.none())
                       radius: Style.cornerRadius
 
@@ -2795,7 +2798,7 @@ Item {
                             height: Style.space(34)
                             radius: Style.cornerRadius
                             color: pluginCard.isUpdatable
-                              ? Util.alpha(Color.accent, 0.2)
+                              ? Util.alpha(Commons.Color.accent, 0.2)
                               : (Boolean(pluginCard.safeRow.installed || pluginCard.safeRow.version) ? Util.alpha(root.foreground, 0.08) : Util.alpha(root.foreground, 0.04))
                             anchors.verticalCenter: parent.verticalCenter
 
@@ -2803,7 +2806,7 @@ Item {
                               anchors.centerIn: parent
                               text: pluginCard.safeRow.name && String(pluginCard.safeRow.name).length > 0 ? String(pluginCard.safeRow.name).substring(0, 1).toUpperCase() : "󰏖"
                               textFormat: Text.PlainText
-                              color: pluginCard.isUpdatable ? Color.accent : (Boolean(pluginCard.safeRow.installed || pluginCard.safeRow.version) ? root.foreground : root.dim)
+                              color: pluginCard.isUpdatable ? Commons.Color.accent : (Boolean(pluginCard.safeRow.installed || pluginCard.safeRow.version) ? root.foreground : root.dim)
                               font.family: root.fontFamily
                               font.pixelSize: Style.font.body
                               font.bold: true
@@ -2850,7 +2853,7 @@ Item {
                                   : "v" + (pluginCard.fromText !== ""
                                     ? pluginCard.fromText : pluginCard.toText)
                                 textFormat: Text.PlainText
-                                color: Color.accent
+                                color: Commons.Color.accent
                                 font.family: root.fontFamily
                                 font.pixelSize: Style.font.caption
                                 font.bold: true
@@ -2861,7 +2864,7 @@ Item {
                                 visible: Boolean(pluginCard.safeRow.rankLabel)
                                 text: String(pluginCard.safeRow.rankLabel || "")
                                 textFormat: Text.PlainText
-                                color: Color.accent
+                                color: Commons.Color.accent
                                 font.family: root.fontFamily
                                 font.pixelSize: Style.font.caption
                                 font.bold: true
@@ -2909,15 +2912,15 @@ Item {
                               height: Style.space(22)
                               width: updateBadgeText.implicitWidth + Style.space(12)
                               radius: Style.cornerRadius
-                              color: Util.alpha(Color.accent, 0.2)
-                              border.color: Color.accent
+                              color: Util.alpha(Commons.Color.accent, 0.2)
+                              border.color: Commons.Color.accent
                               border.width: 1
 
                               Text {
                                 id: updateBadgeText
                                 anchors.centerIn: parent
                                 text: "󰚰 Update Available"
-                                color: Color.accent
+                                color: Commons.Color.accent
                                 font.family: root.fontFamily
                                 font.pixelSize: Style.font.caption
                                 font.bold: true
@@ -3115,7 +3118,7 @@ Item {
   component PiUpdateSection: Column {
     id: piSec
     property string title: ""
-    property color tone: Color.accent
+    property color tone: Commons.Color.accent
     property var items: []
     width: parent ? parent.width : 0
     spacing: Style.space(8)
@@ -3131,7 +3134,7 @@ Item {
       Text {
         anchors.verticalCenter: parent.verticalCenter
         text: piSec.title
-        color: Color.foreground
+        color: Commons.Color.foreground
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         font.bold: true
@@ -3179,7 +3182,7 @@ Item {
 
     width: parent ? parent.width : 0
     height: Style.space(62)
-    color: Util.alpha(Color.foreground, 0.03)
+    color: Util.alpha(Commons.Color.foreground, 0.03)
     radius: Style.cornerRadius
 
     Row {
@@ -3197,7 +3200,7 @@ Item {
           width: parent.width
           elide: Text.ElideRight
           text: piToggleRow.label
-          color: Color.foreground
+          color: Commons.Color.foreground
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           font.bold: true
@@ -3206,7 +3209,7 @@ Item {
           width: parent.width
           elide: Text.ElideRight
           text: piToggleRow.desc
-          // root.dim, not Color.muted: muted on caption-sized text sits at
+          // root.dim, not Commons.Color.muted: muted on caption-sized text sits at
           // ~4.2:1 against the card background, below the 4.5:1 floor.
           color: root.dim
           font.family: Style.font.family
@@ -3241,8 +3244,8 @@ Item {
     implicitHeight: height
     implicitWidth: width
     radius: Style.cornerRadius
-    color: Util.alpha(Color.foreground, 0.05)
-    border.color: Util.alpha(Color.foreground, 0.15)
+    color: Util.alpha(Commons.Color.foreground, 0.05)
+    border.color: Util.alpha(Commons.Color.foreground, 0.15)
     border.width: 1
     clip: true
 
@@ -3278,7 +3281,7 @@ Item {
         gradient: Gradient {
           orientation: Gradient.Horizontal
           GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0) }
-          GradientStop { position: 0.5; color: Util.alpha(Color.foreground, 0.07) }
+          GradientStop { position: 0.5; color: Util.alpha(Commons.Color.foreground, 0.07) }
           GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0) }
         }
         SequentialAnimation on x {
@@ -3381,8 +3384,8 @@ Item {
                    panel.height - Style.space(48))
       clip: true
       radius: Style.cornerRadius
-      color: Color.popups.background
-      borderSpec: Border.flat(Color.accent, Style.normalBorderWidth)
+      color: Commons.Color.popups.background
+      borderSpec: Border.flat(Commons.Color.accent, Style.normalBorderWidth)
       padding: Style.space(24)
       // Header and footer paddings are dialed tighter than the insets they
       // otherwise follow (two 15% steps): the header's margins above/below
@@ -3408,8 +3411,8 @@ Item {
         width: doneRow.implicitWidth + Style.space(28)
         height: Style.space(34)
         radius: Style.cornerRadius
-        color: Util.alpha(Color.accent, 0.12)
-        borderSpec: Border.flat(Color.accent, 1)
+        color: Util.alpha(Commons.Color.accent, 0.12)
+        borderSpec: Border.flat(Commons.Color.accent, 1)
         Row {
           id: doneRow
           anchors.centerIn: parent
@@ -3417,14 +3420,14 @@ Item {
           Text {
             anchors.verticalCenter: parent.verticalCenter
             text: "\uF00C" // FontAwesome check
-            color: Color.accent
+            color: Commons.Color.accent
             font.family: Style.font.family
             font.pixelSize: Style.font.body
           }
           Text {
             anchors.verticalCenter: parent.verticalCenter
             text: root.doneText
-            color: Color.foreground
+            color: Commons.Color.foreground
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             font.bold: true
@@ -3467,7 +3470,7 @@ Item {
             font.family: Style.font.family
             font.pixelSize: Math.max(Style.font.heading,
               Math.round(headerTextCol.implicitHeight))
-            color: Color.accent
+            color: Commons.Color.accent
             anchors.verticalCenter: parent.verticalCenter
           }
 
@@ -3485,7 +3488,7 @@ Item {
                 font.family: Style.font.family
                 font.pixelSize: Style.font.title
                 font.bold: true
-                color: Color.foreground
+                color: Commons.Color.foreground
                 anchors.verticalCenter: parent.verticalCenter
               }
 
@@ -3495,8 +3498,8 @@ Item {
                 height: Style.space(18)
                 width: headerVersionText.implicitWidth + Style.space(12)
                 radius: Style.cornerRadius > 0 ? 4 : 0
-                color: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.15)
-                border.color: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.4)
+                color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+                border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.4)
                 border.width: 1
 
                 Text {
@@ -3506,7 +3509,7 @@ Item {
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   font.bold: true
-                  color: Color.accent
+                  color: Commons.Color.accent
                 }
               }
             }
@@ -3515,7 +3518,7 @@ Item {
               text: root.headerSubtitle
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
-              color: Color.muted
+              color: Commons.Color.muted
             }
           }
         }
@@ -3600,8 +3603,8 @@ Item {
             x: -card.contentLeftInset
             width: card.width
             height: 1
-            color: Qt.rgba(Color.foreground.r, Color.foreground.g,
-              Color.foreground.b, 0.18)
+            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g,
+              Commons.Color.foreground.b, 0.18)
           }
         }
 
@@ -3615,7 +3618,7 @@ Item {
             && root.stage !== "settings" && root.stage !== "settings-confirm"
             && root.mode !== "settings" && root.mode !== "settings-confirm"
           text: root.pluginName + "  \u00b7  " + root.pluginId
-          color: Color.foreground
+          color: Commons.Color.foreground
           font.bold: true
           font.pixelSize: Style.font.title
         }
@@ -3642,20 +3645,20 @@ Item {
               font.family: Style.font.family
               font.pixelSize: Style.font.title
               font.bold: true
-              color: Util.alpha(Color.foreground, 0.75)
+              color: Util.alpha(Commons.Color.foreground, 0.75)
 
               SequentialAnimation on color {
                 running: root.opened && root.stage === "running" && !Style.reduceMotion
                 loops: Animation.Infinite
                 ColorAnimation {
-                  from: Util.alpha(Color.foreground, 0.75)
-                  to: Color.accent
+                  from: Util.alpha(Commons.Color.foreground, 0.75)
+                  to: Commons.Color.accent
                   duration: 900
                   easing.type: Easing.InOutSine
                 }
                 ColorAnimation {
-                  from: Color.accent
-                  to: Util.alpha(Color.foreground, 0.75)
+                  from: Commons.Color.accent
+                  to: Util.alpha(Commons.Color.foreground, 0.75)
                   duration: 900
                   easing.type: Easing.InOutSine
                 }
@@ -3669,7 +3672,7 @@ Item {
                 font.family: Style.font.family
                 font.pixelSize: Style.font.title
                 font.bold: true
-                color: Color.accent
+                color: Commons.Color.accent
                 property real lift: 0
                 y: lift
                 SequentialAnimation on lift {
@@ -3763,8 +3766,8 @@ Item {
               var t = (Date.now() - root.runningT0) / 1000 + 5
               root.paintGlobe(ctx, width, height, t,
                 root.runningAction === "uninstall",
-                root.globeRgb(Color.foreground), root.globeRgb(Color.accent),
-                root.globeRgb(Color.foreground))
+                root.globeRgb(Commons.Color.foreground), root.globeRgb(Commons.Color.accent),
+                root.globeRgb(Commons.Color.foreground))
             }
             NumberAnimation on phase {
               from: 0
@@ -3784,7 +3787,7 @@ Item {
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             font.italic: true
-            color: Color.muted
+            color: Commons.Color.muted
           }
 
           // Caption roulette every 3s (kept alive by the globe's frame flow).
@@ -3839,14 +3842,14 @@ Item {
                 padding: 0
                 radius: Style.cornerRadius
                 color: root.settingsTab === modelData.key
-                  ? Style.selectedFillFor(Color.foreground, Color.accent)
+                  ? Style.selectedFillFor(Commons.Color.foreground, Commons.Color.accent)
                   : tabBtnMouse.containsMouse
-                    ? Style.hoverFillFor(Color.foreground, Color.accent)
+                    ? Style.hoverFillFor(Commons.Color.foreground, Commons.Color.accent)
                     : "transparent"
                 borderSpec: root.settingsTab === modelData.key
-                  ? Border.flat(Color.accent, 1)
+                  ? Border.flat(Commons.Color.accent, 1)
                   : Border.controlSpec(tabBtnMouse.containsMouse
-                      ? "hover-cursor" : "normal", Color.foreground, Color.accent)
+                      ? "hover-cursor" : "normal", Commons.Color.foreground, Commons.Color.accent)
                 // Left active accent strip (the OmApple rail marker).
                 Rectangle {
                   anchors.left: parent.left
@@ -3855,7 +3858,7 @@ Item {
                   width: Style.space(4)
                   height: Style.space(34)
                   radius: Style.space(2)
-                  color: Color.accent
+                  color: Commons.Color.accent
                   visible: root.settingsTab === modelData.key
                 }
                 MouseArea {
@@ -3877,7 +3880,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: String(modelData.iconText)
                     color: root.settingsTab === modelData.key
-                      ? Color.accent : Color.foreground
+                      ? Commons.Color.accent : Commons.Color.foreground
                     font.family: Style.font.family
                     font.pixelSize: Style.font.title
                   }
@@ -3892,7 +3895,7 @@ Item {
                         font.family: Style.font.family
                         font.pixelSize: Style.font.body
                         font.bold: root.settingsTab === modelData.key
-                        color: Color.foreground
+                        color: Commons.Color.foreground
                         anchors.verticalCenter: parent.verticalCenter
                       }
                       // Updates-tab counter pill: total available updates
@@ -3907,13 +3910,13 @@ Item {
                         height: updTabPillText.implicitHeight + Style.space(4)
                         radius: height / 2
                         color: Util.alpha(root.snapList("unverified").length > 0
-                          ? Color.urgent : Color.accent, 0.16)
+                          ? Commons.Color.urgent : Commons.Color.accent, 0.16)
                         Text {
                           id: updTabPillText
                           anchors.centerIn: parent
                           text: root.settingsUpdateBadgeText()
                           color: root.snapList("unverified").length > 0
-                            ? Color.urgent : Color.accent
+                            ? Commons.Color.urgent : Commons.Color.accent
                           font.family: Style.font.family
                           font.pixelSize: Style.font.caption
                           font.bold: true
@@ -3926,7 +3929,7 @@ Item {
                       text: String(modelData.desc)
                       font.family: Style.font.family
                       font.pixelSize: Style.font.caption
-                      color: Qt.darker(Color.foreground, 1.55)
+                      color: Qt.darker(Commons.Color.foreground, 1.55)
                     }
                   }
                 }
@@ -3943,7 +3946,7 @@ Item {
             id: tabSeparator
             width: 1
             height: settingsContentCol.height
-            color: Util.alpha(Color.foreground, 0.08)
+            color: Util.alpha(Commons.Color.foreground, 0.08)
           }
 
           // Scrollable tab body column: no category header - the vertical
@@ -4086,8 +4089,8 @@ Item {
                           if (!ctx) return
                           root.paintGlobe(ctx, width, height, Date.now() / 1000,
                             false,
-                            root.globeRgb(Color.foreground), root.globeRgb(Color.accent),
-                            root.globeRgb(Color.foreground))
+                            root.globeRgb(Commons.Color.foreground), root.globeRgb(Commons.Color.accent),
+                            root.globeRgb(Commons.Color.foreground))
                         }
                         NumberAnimation on phase {
                           from: 0
@@ -4125,14 +4128,14 @@ Item {
                             running: checkingGlobe.visible && !Style.reduceMotion
                             loops: Animation.Infinite
                             ColorAnimation {
-                              from: Color.muted
-                              to: Color.accent
+                              from: Commons.Color.muted
+                              to: Commons.Color.accent
                               duration: 900
                               easing.type: Easing.InOutSine
                             }
                             ColorAnimation {
-                              from: Color.accent
-                              to: Color.muted
+                              from: Commons.Color.accent
+                              to: Commons.Color.muted
                               duration: 900
                               easing.type: Easing.InOutSine
                             }
@@ -4147,7 +4150,7 @@ Item {
                             font.pixelSize: Style.font.caption
                             font.italic: true
                             font.bold: true
-                            color: Color.accent
+                            color: Commons.Color.accent
                             property real lift: 0
                             y: lift
                             SequentialAnimation on lift {
@@ -4233,8 +4236,8 @@ Item {
                           if (!ctx) return
                           root.paintEmptyBox(ctx, width, height,
                             Date.now() / 1000,
-                            root.globeRgb(Color.foreground), root.globeRgb(Color.accent),
-                            root.globeRgb(Color.foreground))
+                            root.globeRgb(Commons.Color.foreground), root.globeRgb(Commons.Color.accent),
+                            root.globeRgb(Commons.Color.foreground))
                         }
                         NumberAnimation on phase {
                           from: 0
@@ -4263,7 +4266,7 @@ Item {
                         // in accent; the neutral "no check yet" stays muted.
                         color: root.snapStr("lastCheckText") !== "never"
                           && root.snapStr("lastCheckText") !== ""
-                          ? Color.accent : root.dim
+                          ? Commons.Color.accent : root.dim
                       }
                     }
                   }
@@ -4284,7 +4287,7 @@ Item {
                 // eligible count the batch label announces.
                 PiUpdateSection {
                   title: "Verified plugin updates"
-                  tone: Color.accent
+                  tone: Commons.Color.accent
                   items: root.snapList("verified")
                 }
                 PiUpdateSection {
@@ -4390,7 +4393,7 @@ Item {
                 // status lines are left out: this plugin has no own
                 // catalog entry in its own panel, and no self-verdict.)
                 PiLine {
-                  color: Color.accent
+                  color: Commons.Color.accent
                   font.bold: true
                   text: root.managerName
                 }
@@ -4686,8 +4689,8 @@ Item {
                   width: parent.width
                   height: Style.space(40)
                   radius: Style.cornerRadius
-                  color: Util.alpha(Color.accent, 0.12)
-                  borderSpec: Border.flat(Color.accent, 1)
+                  color: Util.alpha(Commons.Color.accent, 0.12)
+                  borderSpec: Border.flat(Commons.Color.accent, 1)
 
                   Row {
                     anchors.fill: parent
@@ -4698,7 +4701,7 @@ Item {
 
                     Text {
                       text: root.activePluginOpId !== "" ? "󰑐" : "󰄲"
-                      color: Color.accent
+                      color: Commons.Color.accent
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.body
                     }
@@ -4825,7 +4828,7 @@ Item {
           PiLine {
             font.pixelSize: Style.font.title
             font.bold: true
-            color: Color.foreground
+            color: Commons.Color.foreground
             text: root.settingsConfirm && root.settingsConfirm.kind === "uninstall"
               ? "Uninstall plugin?"
               : "Update " + (root.settingsConfirm
@@ -4860,13 +4863,13 @@ Item {
           // the fetched plugin manifest fills in the same line.
           PiLine {
             visible: root.pluginName.length > 0
-            color: Color.foreground
+            color: Commons.Color.foreground
             font.bold: true
             text: root.pluginName
           }
           PiLine {
             visible: root.pluginId.length > 0 && root.pluginId !== root.pluginName
-            color: Color.muted
+            color: Commons.Color.muted
             font.pixelSize: Style.font.caption
             text: root.pluginId
           }
@@ -4915,7 +4918,7 @@ Item {
           PiLine {
             visible: root.catalogEntry !== null
             textFormat: Text.RichText
-            color: Color.accent
+            color: Commons.Color.accent
             text: "Installs the repository's current HEAD, which may differ from the "
               + "<span style='color: " + root.themeSuccessColor + ";'>verified</span> snapshot."
           }
@@ -4963,13 +4966,13 @@ Item {
 
           PiLine {
             visible: root.pluginName.length > 0
-            color: Color.foreground
+            color: Commons.Color.foreground
             font.bold: true
             text: root.pluginName
           }
           PiLine {
             visible: root.pluginId.length > 0 && root.pluginId !== root.pluginName
-            color: Color.muted
+            color: Commons.Color.muted
             font.pixelSize: Style.font.caption
             text: root.pluginId
           }
@@ -4978,7 +4981,7 @@ Item {
           // is the only, still exact, description of the change).
           PiLine {
             visible: root.updateVersionLine.length > 0
-            color: Color.foreground
+            color: Commons.Color.foreground
             text: root.updateVersionLine
           }
           PiLine {
@@ -5026,7 +5029,7 @@ Item {
           }
           PiLine {
             visible: root.updateVerifiedSha.length === 0
-            color: Color.accent
+            color: Commons.Color.accent
             text: "Installed. No marketplace-verified commit matches upstream, and "
               + "you allowed unverified updates: this update pulls commits no "
               + "maintainer reviewed. The shell reloads the plugin afterwards."
@@ -5078,7 +5081,7 @@ Item {
             && (root.stage === "review" || root.stage === "uninstall-confirm"
                 || root.stage === "enable-confirm" || root.stage === "disable-confirm"
                 || root.stage === "update-confirm")
-          color: Color.urgent
+          color: Commons.Color.urgent
           text: root.reviewBlocked
         }
 
@@ -5150,8 +5153,8 @@ Item {
             x: -card.contentLeftInset
             width: card.width
             height: 1
-            color: Qt.rgba(Color.foreground.r, Color.foreground.g,
-              Color.foreground.b, 0.18)
+            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g,
+              Commons.Color.foreground.b, 0.18)
           }
         }
 

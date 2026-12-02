@@ -3,6 +3,7 @@
 #
 # Provides:
 #   - check() and check_tally(): standard ok/FAIL assertion reporter and summary
+#   - setup_qs_imports(): copy the pinned shell's qs.Ui/qs.Commons into test/imports
 #   - init_test_home(): throwaway sandboxed HOME/XDG environment with EXIT cleanup
 #   - setup_shims(): PATH shims for omarchy, omarchy-shell, omarchy-notification-send, curl
 #   - send_msg(): native-messaging 4-byte LE length-prefixed frame encoder
@@ -17,13 +18,22 @@
 #   git clone --depth 1 -b v4.5.0 --filter=blob:none --sparse \
 #     https://github.com/omacom/omarchy.git .ci-shell
 #   git -C .ci-shell sparse-checkout set shell/Ui shell/Commons
-#   mkdir -p test/imports/qs
-#   ln -sfn "$PWD/.ci-shell/shell/Ui"      test/imports/qs/Ui
-#   ln -sfn "$PWD/.ci-shell/shell/Commons" test/imports/qs/Commons
+#   source test/lib.sh && setup_qs_imports
 #   cmake -B test/stub/build -S test/stub && cmake --build test/stub/build
 #   QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input test \
 #     -import "$PWD/test/stub/qml" -import "$PWD/test/imports"
-# On an omarchy dev box the symlinks may instead point at /usr/share/omarchy/shell.
+# On an omarchy dev box set QS_SHELL_SRC=/usr/share/omarchy/shell first.
+
+# setup_qs_imports(): copy the shell's qs.Ui / qs.Commons modules into
+# test/imports/qs. Copies, not symlinks: the marketplace validator rejects
+# symlinks inside a plugin folder.
+setup_qs_imports() {
+  local src="${QS_SHELL_SRC:-$PWD/.ci-shell/shell}"
+  mkdir -p test/imports/qs
+  rm -rf test/imports/qs/Ui test/imports/qs/Commons
+  cp -r "$src/Ui"      test/imports/qs/Ui
+  cp -r "$src/Commons" test/imports/qs/Commons
+}
 
 FAILURES=0
 
