@@ -1091,9 +1091,10 @@ Panel {
       // Older command (ids only, no pin): same resolution, nothing to refuse.
       if (ids.length === 0) ids = (cmd.ids || []).map(String)
       var eligible = root.eligibleUpdates()
-      var list = []
+      var specsToRun = []
       var refused = []
       var moved = []
+      var verificationChanged = []
       ids.forEach(function (pid) {
         var cur
         eligible.forEach(function (p) {
@@ -1102,6 +1103,19 @@ Panel {
         if (!cur) {
           refused.push(pid)
           return
+        }
+        var hasPinEntry = Object.prototype.hasOwnProperty.call(pinned, pid)
+        if (hasPinEntry) {
+          // A confirmed row's verification status must still match what the
+          // user confirmed: if a verified commit lost verified status (even
+          // with allowUnverified on) or an unverified row became verified,
+          // require a fresh confirmation instead of silently switching paths.
+          var wasVerified = pinned[pid] !== ""
+          var isVerified = cur.verified === true
+          if (wasVerified !== isVerified) {
+            verificationChanged.push(pid)
+            return
+          }
         }
         // Verified rows arrive as "id:sha": the wizard pins the exact
         // commit it showed, so a candidate that moved while the
@@ -1112,8 +1126,16 @@ Panel {
           moved.push(pid)
           return
         }
-        list.push(cur)
+        // Preserve the confirmed SHA from the command rather than
+        // regenerating from `cur`, so a pinned confirmation can never be
+        // downgraded to an unpinned update.
+        specsToRun.push(hasPinEntry ? (pid + ":" + pinned[pid]) : root.updateSpec(cur))
       })
+      if (verificationChanged.length > 0)
+        root.notify("Update not applied",
+          verificationChanged.join(", ") + ": verification status changed"
+          + " while that confirmation was open. Re-open the update list to"
+          + " review and confirm the update.")
       if (moved.length > 0)
         root.notify("Update not applied",
           moved.join(", ") + ": upstream published a newer commit while"
@@ -1122,12 +1144,12 @@ Panel {
       // A row the verification opt-in currently refuses (an unverified
       // update with the setting off) can still reach the panel's lists and
       // its per-row Update button: say so instead of swallowing the click.
-      if (refused.length > 0 && list.length === 0)
+      if (refused.length > 0 && specsToRun.length === 0)
         root.notify("Update not applied",
           refused.join(", ") + ": unverified update, and "
           + "\"Update to unverified versions\" is off. Enable it in the "
           + "plugBrug settings tab to apply it.")
-      if (list.length > 0) root.startUpdate(root.updateSpecs(list))
+      if (specsToRun.length > 0) root.startUpdate(specsToRun)
     } else if (action === "run_uninstall") {
       // Re-check the id grammar before handing argv to the worker (the
       // worker validates again, and the CLI uninstall only ever acts on

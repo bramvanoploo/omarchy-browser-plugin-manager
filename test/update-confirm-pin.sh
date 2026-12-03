@@ -42,6 +42,7 @@ function makeRoot(eligible) {
   const calls = { specs: null, notes: [] };
   const root = {
     eligibleUpdates: () => eligible,
+    updateSpec: (p) => specFn(p),
     updateSpecs: (list) => list.map((p) => specFn(p)),
     startUpdate: (specs) => { calls.specs = specs; },
     notify: (title, body) => { calls.notes.push(`${title}: ${body}`); },
@@ -110,13 +111,41 @@ const run = (root, cmd) => {
     calls.specs === null && calls.notes.some((n) => /newer commit/.test(n)));
 }
 
-// 7. even if a sha arrives for an unverified row, the spec handed to the
-// worker stays bare: unverified updates are never pinned.
+// 7. if a confirmed verified commit loses verified status while unverified
+// updates are enabled, the pin must NOT be dropped to an unpinned update:
+// the update is refused and requires a new confirmation.
 {
   const { root, calls } = makeRoot([{ id: "acme.plugin", remote: REMOTE, verified: false }]);
   run(root, { action: "run_update", ids: ["acme.plugin"], specs: [`acme.plugin:${REMOTE}`] });
-  check("unverified row cannot be pinned by the command",
-    JSON.stringify(calls.specs) === JSON.stringify(["acme.plugin:"]));
+  check("demoted verified commit is refused (never downgraded to unpinned)",
+    calls.specs === null && calls.notes.some((n) => /verification status changed/.test(n)));
+}
+
+// 8. if an unverified confirmation becomes verified while the dialog was open,
+// require a new confirmation rather than silently switching paths.
+{
+  const { root, calls } = makeRoot([{ id: "acme.plugin", remote: REMOTE, verified: true }]);
+  run(root, { action: "run_update", ids: ["acme.plugin"], specs: ["acme.plugin:"] });
+  check("promoted unverified confirmation requires re-confirmation",
+    calls.specs === null && calls.notes.some((n) => /verification status changed/.test(n)));
+}
+
+// 9. batch update: an unchanged verified row preserves its confirmed SHA while
+// a demoted row in the same batch is refused.
+{
+  const REMOTE_B = "b".repeat(40);
+  const { root, calls } = makeRoot([
+    { id: "acme.good", remote: REMOTE, verified: true },
+    { id: "acme.demoted", remote: REMOTE_B, verified: false },
+  ]);
+  run(root, {
+    action: "run_update",
+    ids: ["acme.good", "acme.demoted"],
+    specs: [`acme.good:${REMOTE}`, `acme.demoted:${REMOTE_B}`],
+  });
+  check("batch preserves confirmed pin for valid row and refuses demoted row",
+    JSON.stringify(calls.specs) === JSON.stringify([`acme.good:${REMOTE}`])
+    && calls.notes.some((n) => /acme\.demoted: verification status changed/.test(n)));
 }
 
 process.exit(failures === 0 ? 0 : 1);
