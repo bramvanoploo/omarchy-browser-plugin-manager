@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>PlugBrug Preview Banner 2</title>
+<title>PlugBrug Preview Banner</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -10,438 +10,536 @@
     width: 1920px;
     height: 1080px;
     overflow: hidden;
-    background-color: #0a0e11;
-    font-family: "Adwaita Sans", "Liberation Sans", sans-serif;
-    color: #f7f5ea;
+    background-color: #121216;
+    background-image:
+      radial-gradient(ellipse 1300px 980px at 72% 52%, #26231d 0%, #17171b 54%, #101014 100%);
+    font-family: "Liberation Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #f2efe4;
     position: relative;
   }
 
-  /* ---------- Generated backdrop + scrims ---------- */
-  .bg-art {
-    position: absolute; inset: 0;
-    background-image: url("bg_1920.png");
-    background-size: cover;
-    background-position: center;
-    filter: brightness(1.32) saturate(1.12);
+  /* Ambient background layers */
+  .bg-dots {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(216, 210, 171, 0.115) 1px, transparent 1px);
+    background-size: 28px 28px;
     z-index: 0;
   }
-  .scrim-base {
-    position: absolute; inset: 0; z-index: 1;
-    background: rgba(8, 11, 14, 0.22);
+  .bg-sheen {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      126deg,
+      rgba(216, 210, 171, 0) 16%,
+      rgba(216, 210, 171, 0.055) 43%,
+      rgba(255, 250, 232, 0.03) 48%,
+      rgba(216, 210, 171, 0) 68%
+    );
+    z-index: 0;
   }
-  .scrim-left {
-    position: absolute; inset: 0; z-index: 1;
-    background: linear-gradient(90deg,
-      rgba(7, 10, 13, 0.86) 0%,
-      rgba(7, 10, 13, 0.70) 30%,
-      rgba(7, 10, 13, 0.30) 50%,
-      rgba(7, 10, 13, 0.04) 70%,
-      rgba(7, 10, 13, 0.18) 100%);
+  .glow {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 0;
   }
-  .scrim-bottom {
-    position: absolute; inset: 0; z-index: 1;
-    background: linear-gradient(0deg,
-      rgba(7, 10, 13, 0.88) 0%,
-      rgba(7, 10, 13, 0.28) 14%,
-      rgba(7, 10, 13, 0) 30%);
+  .glow-tl {
+    width: 980px;
+    height: 980px;
+    left: -320px;
+    top: -330px;
+    background: radial-gradient(circle, rgba(216, 210, 171, 0.20) 0%, rgba(200, 161, 100, 0.06) 38%, rgba(216, 210, 171, 0) 66%);
   }
-  .vignette {
-    position: absolute; inset: 0; z-index: 1;
-    background: radial-gradient(ellipse 1400px 900px at 62% 44%,
-      rgba(0,0,0,0) 55%, rgba(0,0,0,0.42) 100%);
+  .glow-stage {
+    width: 1240px;
+    height: 1040px;
+    left: 730px;
+    top: 20px;
+    background: radial-gradient(ellipse, rgba(216, 210, 171, 0.26) 0%, rgba(200, 161, 100, 0.11) 42%, rgba(216, 210, 171, 0) 70%);
   }
-  .hairline-top {
-    position: absolute; left: 0; right: 0; top: 0; height: 3px; z-index: 6;
-    background: linear-gradient(90deg,
-      rgba(252,125,50,0) 0%,
-      rgba(252,125,50,0.75) 18%,
-      rgba(214,93,14,0.85) 42%,
-      rgba(106,133,154,0.5) 78%,
-      rgba(106,133,154,0) 100%);
+  .glow-steel {
+    width: 920px;
+    height: 780px;
+    right: -220px;
+    top: -210px;
+    background: radial-gradient(circle, rgba(78, 114, 132, 0.22) 0%, rgba(78, 114, 132, 0) 64%);
   }
-  .hairline-bottom {
-    position: absolute; left: 0; right: 0; bottom: 0; height: 2px; z-index: 6;
-    background: linear-gradient(90deg,
-      rgba(106,133,154,0) 0%,
-      rgba(106,133,154,0.4) 30%,
-      rgba(214,93,14,0.7) 72%,
-      rgba(252,125,50,0) 100%);
+  .glow-bl {
+    width: 780px;
+    height: 580px;
+    left: 440px;
+    bottom: -240px;
+    background: radial-gradient(circle, rgba(200, 161, 100, 0.11) 0%, rgba(200, 161, 100, 0) 66%);
   }
 
-  /* ---------- Left column ---------- */
-  .left-col {
+  /* Architectural separator between left editorial column and panel showcase */
+  .stage-divider {
     position: absolute;
-    left: 96px; top: 64px;
-    width: 700px;
-    z-index: 4;
+    left: 778px;
+    top: 52px;
+    width: 1px;
+    height: 976px;
+    background: linear-gradient(
+      180deg,
+      rgba(216, 210, 171, 0) 0%,
+      rgba(216, 210, 171, 0.24) 16%,
+      rgba(216, 210, 171, 0.18) 84%,
+      rgba(216, 210, 171, 0) 100%
+    );
+    z-index: 1;
   }
-  .pill-row { display: flex; gap: 12px; align-items: center; }
+
+  /* Left editorial column */
+  .left {
+    position: absolute;
+    left: 56px;
+    top: 54px;
+    width: 696px;
+    z-index: 2;
+  }
+
+  .pills {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
   .pill {
-    font-family: "JetBrainsMono Nerd Font", monospace;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 1px;
-    text-transform: uppercase;
-    padding: 6px 13px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 15px;
     border-radius: 999px;
-    white-space: nowrap;
-  }
-  .pill-orange {
-    color: #ffab63;
-    border: 1px solid rgba(214, 93, 14, 0.65);
-    background: linear-gradient(135deg, rgba(214,93,14,0.20), rgba(214,93,14,0.06));
-    box-shadow: 0 0 18px rgba(214, 93, 14, 0.20), inset 0 1px 0 rgba(255,255,255,0.08);
-  }
-  .pill-version {
-    font-family: "Adwaita Sans", sans-serif;
     font-size: 12.5px;
     font-weight: 700;
-    letter-spacing: 0.4px;
-    text-transform: none;
-    color: #0b0e10;
-    background: linear-gradient(135deg, #fda85e, #e0670d);
-    border: 1px solid rgba(252, 125, 50, 0.9);
-    box-shadow: 0 4px 22px rgba(214, 93, 14, 0.45), inset 0 1px 0 rgba(255,255,255,0.35);
+    letter-spacing: 1.5px;
   }
-  .pill-gray {
-    color: #d3dade;
-    border: 1px solid rgba(160, 176, 190, 0.40);
-    background: rgba(28, 34, 40, 0.62);
-    backdrop-filter: blur(8px);
+  .pill-gold {
+    border: 1px solid rgba(216, 210, 171, 0.62);
+    color: #e4dec0;
+    background: rgba(216, 210, 171, 0.13);
+  }
+  .pill-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #d8d2ab;
+    box-shadow: 0 0 9px rgba(216, 210, 171, 0.9);
+  }
+  .pill-ver {
+    border: 1px solid rgba(211, 209, 198, 0.26);
+    color: #d6d3c7;
+    background: rgba(36, 36, 41, 0.78);
+    letter-spacing: 1px;
   }
 
   .head-row {
-    display: flex; align-items: center; gap: 26px;
-    margin-top: 38px;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    margin-top: 32px;
   }
-  .hero-tile {
-    width: 84px; height: 84px;
-    border-radius: 20px;
-    display: flex; align-items: center; justify-content: center;
-    background: linear-gradient(135deg, rgba(214,93,14,0.30), rgba(214,93,14,0.05));
-    border: 1px solid rgba(252, 125, 50, 0.55);
-    box-shadow: 0 0 34px rgba(214, 93, 14, 0.30), inset 0 1px 0 rgba(255,255,255,0.12), 0 18px 40px rgba(0,0,0,0.55);
+  .brand-tile {
+    width: 72px;
+    height: 72px;
+    flex-shrink: 0;
+    border-radius: 17px;
+    border: 1px solid rgba(216, 210, 171, 0.48);
+    background: linear-gradient(145deg, rgba(52, 50, 45, 0.94) 0%, rgba(25, 25, 29, 0.98) 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 250, 232, 0.22),
+      0 12px 30px rgba(0, 0, 0, 0.48),
+      0 0 28px rgba(216, 210, 171, 0.14);
+    display: grid;
+    place-items: center;
   }
-  .hero-tile svg { filter: drop-shadow(0 0 10px rgba(252,125,50,0.55)); }
   h1 {
-    font-size: 66px;
-    font-weight: 800;
-    letter-spacing: -1.6px;
-    line-height: 1.04;
-    background: linear-gradient(170deg, #ffffff 5%, #f4ecdd 50%, #ddd3c1 95%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-  h1 .accent { 
-    background: linear-gradient(135deg, #fdb27a, #e0670d);
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-  }
-  .title-meta { display: flex; flex-direction: column; }
-  .title-rule {
-    margin-top: 10px; height: 1px; width: 190px;
-    background: linear-gradient(90deg, rgba(252,125,50,0.85), rgba(252,125,50,0));
-  }
-  .subtitle {
-    margin-top: 22px;
-    width: 672px;
-    font-size: 19px;
-    line-height: 1.6;
-    font-weight: 400;
-    color: #cfd6d2;
-    text-shadow: 0 2px 10px rgba(0,0,0,0.6);
+    font-size: 60px;
+    font-weight: 700;
+    color: #f8f5eb;
+    letter-spacing: -1.3px;
+    line-height: 1;
   }
 
-  /* ---------- Feature cards ---------- */
-  .cards { margin-top: 36px; display: flex; flex-direction: column; gap: 12px; }
+  .subtitle {
+    margin-top: 22px;
+    font-size: 16.4px;
+    line-height: 1.45;
+    letter-spacing: -0.1px;
+    color: #b7b3a6;
+    white-space: nowrap;
+  }
+  .subtitle strong {
+    color: #eae4c8;
+    font-weight: 600;
+  }
+
+  .section-bar {
+    margin-top: 34px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .section-bar span {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: #9f9b8d;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .section-bar .rule {
+    flex: 1;
+    height: 1px;
+    background: linear-gradient(90deg, rgba(216, 210, 171, 0.36) 0%, rgba(216, 210, 171, 0.05) 100%);
+  }
+
+  /* 2x3 Bento Grid of Feature Cards */
+  .bento {
+    margin-top: 24px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
   .card {
     position: relative;
-    display: flex; align-items: center; gap: 18px;
-    padding: 13px 22px 13px 18px;
+    overflow: hidden;
+    padding: 23px 22px 22px 22px;
     border-radius: 14px;
-    border: 1px solid rgba(214, 93, 14, 0.22);
-    background: linear-gradient(120deg, rgba(19, 25, 30, 0.66), rgba(15, 20, 24, 0.50));
-    backdrop-filter: blur(14px);
-    box-shadow: 0 14px 34px rgba(0,0,0,0.50), inset 0 1px 0 rgba(255,255,255,0.055);
+    border: 1px solid rgba(216, 210, 171, 0.20);
+    background: linear-gradient(158deg, rgba(41, 40, 44, 0.86) 0%, rgba(25, 25, 29, 0.91) 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 250, 232, 0.09),
+      0 10px 26px rgba(0, 0, 0, 0.32);
+    display: flex;
+    flex-direction: column;
+    min-height: 204px;
   }
   .card::before {
-    content: ""; position: absolute; inset: 0; border-radius: 14px;
-    background: linear-gradient(120deg, rgba(252,125,50,0.14), rgba(252,125,50,0) 40%);
-    pointer-events: none;
+    content: "";
+    position: absolute;
+    left: 22px;
+    top: 0;
+    width: 44px;
+    height: 2px;
+    border-radius: 0 0 2px 2px;
+    background: rgba(216, 210, 171, 0.50);
+  }
+  .card-featured {
+    border-color: rgba(216, 210, 171, 0.52);
+    background: linear-gradient(155deg, rgba(54, 51, 42, 0.90) 0%, rgba(28, 27, 30, 0.95) 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(216, 210, 171, 0.28),
+      0 12px 30px rgba(0, 0, 0, 0.38),
+      0 0 28px rgba(216, 210, 171, 0.10);
+  }
+  .card-featured::before {
+    left: 0;
+    width: 100%;
+    height: 2px;
+    border-radius: 0;
+    background: linear-gradient(90deg, #d8d2ab 0%, rgba(216, 210, 171, 0.35) 55%, rgba(216, 210, 171, 0.08) 100%);
+  }
+
+  .card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
   }
   .cicon {
-    flex: 0 0 auto;
-    width: 42px; height: 42px;
-    border-radius: 12px;
-    display: flex; align-items: center; justify-content: center;
-    border: 1px solid rgba(214, 93, 14, 0.38);
-    background: linear-gradient(135deg, rgba(214,93,14,0.20), rgba(214,93,14,0.05));
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    border: 1px solid rgba(216, 210, 171, 0.32);
+    background: rgba(216, 210, 171, 0.09);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
   }
-  .card-body { position: relative; }
-  .card-body h3 {
-    font-size: 18.5px; font-weight: 650; letter-spacing: -0.2px;
-    display: inline;
-    color: #f7f5ea;
+  .card-featured .cicon {
+    border-color: rgba(216, 210, 171, 0.58);
+    background: rgba(216, 210, 171, 0.18);
   }
-  .badge {
-    display: inline-block; margin-left: 12px;
-    padding: 3px 9px 2px;
+  .tag-muted {
+    padding: 4px 9px;
     border-radius: 6px;
-    font-family: "JetBrainsMono Nerd Font", monospace;
-    font-size: 12px; letter-spacing: 0.06em;
-    font-weight: 600;
-    color: #ffab63;
-    border: 1px solid rgba(252, 125, 50, 0.50);
-    background: rgba(24, 16, 10, 0.85);
-    vertical-align: 3px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    background: rgba(216, 210, 171, 0.06);
+    border: 1px solid rgba(216, 210, 171, 0.16);
+    color: #a39f92;
   }
-  .card-body p {
-    margin-top: 5px;
-    font-size: 13.8px; line-height: 1.58;
-    color: #c6ccd2;
+  .tag-new {
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    background: rgba(216, 210, 171, 0.22);
+    border: 1px solid rgba(216, 210, 171, 0.60);
+    color: #f2ecd0;
+  }
+  .card h3 {
+    margin-top: 20px;
+    font-size: 20.5px;
+    font-weight: 700;
+    color: #f7f4e9;
+    letter-spacing: -0.25px;
+  }
+  .card p {
+    margin-top: 10px;
+    font-size: 15.5px;
+    line-height: 1.5;
+    color: #b4b0a5;
   }
 
   .footer {
-    position: absolute; left: 96px; bottom: 44px; z-index: 4;
-    font-family: "Adwaita Sans", sans-serif;
-    font-size: 14px; letter-spacing: 0.4px;
-    color: #b6bdba;
-    text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+    position: absolute;
+    left: 56px;
+    bottom: 46px;
+    font-size: 14.5px;
+    color: #8c887c;
+    letter-spacing: 0.2px;
+    z-index: 2;
   }
 
-  /* ---------- Right showcase ---------- */
-  .stage { position: absolute; inset: 0; z-index: 3; }
-  .shot {
+  /* Right showcase: staggered floating panel cards at true aspect ratios */
+  /* settings_panel.png: 1810x1276 (ratio 1.4185) -> 855x603 (ratio 1.4179) */
+  .shot-panel {
     position: absolute;
-    border-radius: 14px;
+    left: 804px;
+    top: 112px;
+    width: 855px;
+    height: 603px;
+    border-radius: 4px;
     overflow: hidden;
-    background: #141a1e;
+    box-shadow:
+      0 0 0 1px rgba(216, 210, 171, 0.18),
+      0 0 64px rgba(216, 210, 171, 0.16),
+      0 28px 80px rgba(0, 0, 0, 0.80);
+    z-index: 2;
   }
-  .shot img { display: block; width: 100%; height: auto; }
-  .shot::after {
-    content: ""; position: absolute; inset: 0; border-radius: 14px;
-    pointer-events: none;
+  .shot-panel img {
+    width: 100%;
+    height: 100%;
+    display: block;
   }
-  .card-catalog {
-    left: 822px; top: 80px; width: 424px;
-    transform: rotate(-2.2deg);
-    border: 1px solid rgba(106, 133, 154, 0.42);
-    box-shadow: 0 0 0 1px rgba(255,255,255,0.04), 0 0 38px rgba(106,133,154,0.16),
-      0 26px 70px rgba(0,0,0,0.80);
-  }
-  .card-catalog::after { box-shadow: inset 0 1px 0 rgba(255,255,255,0.12); }
-  .card-settings {
-    left: 1322px; top: 80px; width: 496px;
-    transform: rotate(1.8deg);
-    border: 1px solid rgba(106, 133, 154, 0.42);
-    box-shadow: 0 0 0 1px rgba(255,255,255,0.04), 0 0 42px rgba(106,133,154,0.18),
-      0 28px 80px rgba(0,0,0,0.82);
-    z-index: 3;
-  }
-  .card-settings::after { box-shadow: inset 0 1px 0 rgba(255,255,255,0.12); }
-  .card-wizard {
-    left: 1042px; top: 460px; width: 700px;
-    border: 1.5px solid rgba(214, 93, 14, 0.60);
-    box-shadow: 0 0 0 1px rgba(255,255,255,0.05), 0 0 60px rgba(214,93,14,0.24),
-      0 34px 90px rgba(0,0,0,0.9);
+
+  /* wizard_confirm.png: 1520x604 (ratio 2.5166) -> 730x290 (ratio 2.5172) */
+  .shot-wizard {
+    position: absolute;
+    left: 1146px;
+    top: 644px;
+    width: 730px;
+    height: 290px;
+    border-radius: 4px;
+    overflow: hidden;
+    box-shadow:
+      0 0 0 1px rgba(216, 210, 171, 0.28),
+      0 0 72px rgba(216, 210, 171, 0.19),
+      0 34px 96px rgba(0, 0, 0, 0.90),
+      0 10px 28px rgba(0, 0, 0, 0.72);
     z-index: 4;
   }
-  .card-wizard::after {
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.15);
-    background: linear-gradient(160deg, rgba(252,125,50,0.05), rgba(252,125,50,0) 35%);
+  .shot-wizard img {
+    width: 100%;
+    height: 100%;
+    display: block;
   }
 
-  .step-tag {
+  /* Editorial floating callout captions in the two diagonal pockets */
+  .shot-caption {
     position: absolute;
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 6px 14px;
-    border-radius: 999px;
-    font-family: "JetBrainsMono Nerd Font", monospace;
-    font-size: 12px; font-weight: 600;
-    letter-spacing: 0.4px;
-    box-shadow: 0 10px 26px rgba(0,0,0,0.6);
-    backdrop-filter: blur(8px);
-    z-index: 5;
-    white-space: nowrap;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
   }
-  .tag-cyan {
-    background: rgba(10, 16, 20, 0.92);
-    border: 1px solid rgba(130, 160, 185, 0.85);
-    color: #c8d7e4;
+  .cap-top-right {
+    left: 1682px;
+    top: 236px;
+    width: 194px;
   }
-  .tag-orange {
-    background: rgba(24, 17, 12, 0.92);
-    border: 1px solid rgba(214, 93, 14, 0.85);
-    color: #ffab63;
+  .cap-bottom-left {
+    left: 870px;
+    top: 786px;
+    width: 252px;
+    align-items: flex-end;
+    text-align: right;
   }
-  .tag-emerald {
-    background: rgba(14, 19, 16, 0.92);
-    border: 1px solid rgba(207, 215, 197, 0.75);
-    color: #dfe5d6;
+  .cap-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.8px;
+    color: #d8d2ab;
+    text-transform: uppercase;
   }
-  .flow-indicator {
-    position: absolute; left: 1262px; top: 250px; z-index: 5;
-    width: 44px; height: 44px; border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    color: #fc9a55;
-    background: rgba(20, 14, 10, 0.9);
-    border: 1px solid rgba(214, 93, 14, 0.6);
-    box-shadow: 0 0 26px rgba(214, 93, 14, 0.35), 0 10px 24px rgba(0,0,0,0.6);
-    transform: rotate(-6deg);
+  .cap-tick {
+    width: 22px;
+    height: 1px;
+    background: rgba(216, 210, 171, 0.75);
+  }
+  .cap-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: #f2eddc;
+  }
+  .cap-sub {
+    font-size: 14px;
+    line-height: 1.48;
+    color: #a8a497;
   }
 </style>
 </head>
 <body>
-  <div class="bg-art"></div>
-  <div class="scrim-base"></div>
-  <div class="scrim-left"></div>
-  <div class="scrim-bottom"></div>
-  <div class="vignette"></div>
-  <div class="hairline-top"></div>
-  <div class="hairline-bottom"></div>
+  <div class="bg-dots"></div>
+  <div class="bg-sheen"></div>
+  <div class="glow glow-tl"></div>
+  <div class="glow glow-stage"></div>
+  <div class="glow glow-steel"></div>
+  <div class="glow glow-bl"></div>
+  <div class="stage-divider"></div>
 
-  <!-- Left: Identity & features -->
-  <div class="left-col">
-    <div class="pill-row">
-      <span class="pill pill-orange">OMARCHY PLUGIN</span>
-      <span class="pill pill-version">v{{VERSION}}</span>
-      <span class="pill pill-gray">BROWSER EXTENSION</span>
+  <div class="left">
+    <div class="pills">
+      <span class="pill pill-gold"><span class="pill-dot"></span>OMARCHY PLUGIN</span>
+      <span class="pill pill-ver">v{{VERSION}}</span>
     </div>
 
     <div class="head-row">
-      <div class="hero-tile">
-        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#fc7d32" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <div class="brand-tile">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#d8d2ab" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
           <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
           <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
           <path d="M14 17.5a3.5 3.5 0 0 0 7 0 3.5 3.5 0 0 0-7 0"></path>
         </svg>
       </div>
-      <div class="title-meta">
-        <h1>Plug<span class="accent">Brug</span></h1>
-        <div class="title-rule"></div>
-      </div>
+      <h1>PlugBrug</h1>
     </div>
 
-    <div class="subtitle">One-click installation and management for Omarchy plugins directly from the official marketplace, bridging your web browser and the desktop shell.</div>
+    <div class="subtitle">
+      One-click plugin installs from the <strong>Omarchy Marketplace</strong>, bridging browser and shell.
+    </div>
 
-    <div class="cards">
-      <div class="card">
-        <div class="cicon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fc7d32" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
+    <div class="section-bar">
+      <span>Marketplace Plugin Installs</span>
+      <div class="rule"></div>
+    </div>
+
+    <div class="bento">
+      <div class="card card-featured">
+        <div class="card-top">
+          <div class="cicon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#d8d2ab" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+          </div>
+          <span class="tag-new">MARKETPLACE</span>
         </div>
-        <div class="card-body">
-          <h3>Direct Marketplace Installs</h3><span class="badge">FIREFOX &amp; CHROMIUM</span>
-          <p>Injects native Install, Enable, Disable, and Uninstall buttons directly into official plugins.omarchy.org cards and detail pages.</p>
-        </div>
+        <h3>Direct Catalog Installs</h3>
+        <p>Injects Install, Enable, and Uninstall buttons right into plugins.omarchy.org.</p>
       </div>
 
       <div class="card">
-        <div class="cicon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fc7d32" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-          </svg>
+        <div class="card-top">
+          <div class="cicon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#d8d2ab" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+          </div>
+          <span class="tag-muted">SAFE &middot; VERIFIED</span>
         </div>
-        <div class="card-body">
-          <h3>Interactive Confirmation Wizard</h3><span class="badge">SAFE &amp; VERIFIED</span>
-          <p>Review repository manifests, inspect release notes, and confirm actions through a native desktop overlay before anything runs.</p>
-        </div>
+        <h3>Confirmation Wizard</h3>
+        <p>Inspect manifests and release notes in a native overlay before anything runs.</p>
       </div>
 
       <div class="card">
-        <div class="cicon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fc7d32" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-            <circle cx="12" cy="12" r="3"></circle>
-          </svg>
+        <div class="card-top">
+          <div class="cicon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#d8d2ab" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </div>
+          <span class="tag-muted">BAR WIDGET</span>
         </div>
-        <div class="card-body">
-          <h3>Live Browser Tab Awareness</h3><span class="badge">BAR WIDGET</span>
-          <p>Top bar icon dynamically glows when browsing plugin pages, offering quick jump navigation and instant status inspection.</p>
-        </div>
+        <h3>Live Tab Awareness</h3>
+        <p>Top bar icon lights up on plugin pages for quick jump and status checks.</p>
       </div>
 
       <div class="card">
-        <div class="cicon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fc7d32" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-            <line x1="9" y1="3" x2="9" y2="21"></line>
-            <line x1="15" y1="3" x2="15" y2="21"></line>
-          </svg>
+        <div class="card-top">
+          <div class="cicon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#d8d2ab" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+              <line x1="9" y1="3" x2="9" y2="21"></line>
+              <line x1="15" y1="3" x2="15" y2="21"></line>
+            </svg>
+          </div>
+          <span class="tag-muted">TOP BAR</span>
         </div>
-        <div class="card-body">
-          <h3>Top Bar Icon Placement</h3><span class="badge">LEFT &middot; CENTER &middot; RIGHT</span>
-          <p>Choose bar section placement upon install, or effortlessly move installed plugin icons between sections with one click.</p>
-        </div>
+        <h3>Bar Icon Placement</h3>
+        <p>Pick left, center, or right section on install or move icons in one click.</p>
       </div>
 
       <div class="card">
-        <div class="cicon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fc7d32" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
-          </svg>
+        <div class="card-top">
+          <div class="cicon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#d8d2ab" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+            </svg>
+          </div>
+          <span class="tag-muted">AUTO-CHECK</span>
         </div>
-        <div class="card-body">
-          <h3>Automated Update Polling</h3><span class="badge">BACKGROUND CHECK</span>
-          <p>Regular background update checks with customizable polling intervals, desktop notifications, and unverified release gates.</p>
-        </div>
+        <h3>Auto Update Polling</h3>
+        <p>Scheduled update checks, desktop alerts, and unverified release gates.</p>
       </div>
 
       <div class="card">
-        <div class="cicon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fc7d32" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polygon points="12 8 8 12 12 16 12 13 16 13 16 11 12 11 12 8"></polygon>
-          </svg>
+        <div class="card-top">
+          <div class="cicon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#d8d2ab" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polygon points="12 8 8 12 12 16 12 13 16 13 16 11 12 11 12 8"></polygon>
+            </svg>
+          </div>
+          <span class="tag-muted">FIREFOX &middot; CHROME</span>
         </div>
-        <div class="card-body">
-          <h3>Native Messaging Host</h3><span class="badge">ZERO OVERHEAD</span>
-          <p>Secure local IPC bridge using standard WebExtension native messaging&mdash;no open web ports, extra daemons, or tracking.</p>
-        </div>
+        <h3>Native Browser Bridge</h3>
+        <p>Local WebExtension native messaging IPC&mdash;no open ports or extra daemons.</p>
       </div>
     </div>
   </div>
 
   <div class="footer">MIT License&nbsp;&nbsp;&bull;&nbsp;&nbsp;Built for Omarchy Linux with Quickshell &amp; Hyprland</div>
 
-  <!-- Right: showcase -->
-  <div class="stage">
-    <div class="step-tag tag-cyan" style="left: 832px; top: 58px;">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-      1 &middot; Discover &amp; Manage in Browser
-    </div>
+  <!-- Live panel captures (true aspect ratios preserved) -->
+  <div class="shot-panel">
+    <img src="settings_panel.png" alt="PlugBrug Plugin Settings panel">
+  </div>
 
-    <div class="step-tag tag-orange" style="left: 1330px; top: 50px;">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-      3 &middot; Bar Widget &amp; Auto-Update Settings
-    </div>
+  <div class="shot-caption cap-top-right">
+    <span class="cap-eyebrow"><span class="cap-tick"></span>01</span>
+    <span class="cap-title">Plugin panel</span>
+    <span class="cap-sub">Updates, installed plugins<br>&amp; extension links</span>
+  </div>
 
-    <div class="step-tag tag-emerald" style="left: 1058px; top: 440px; z-index: 6;">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-      2 &middot; Native Desktop Confirmation Wizard
-    </div>
+  <div class="shot-wizard">
+    <img src="wizard_confirm.png" alt="PlugBrug Browser Extension Setup">
+  </div>
 
-    <div class="flow-indicator">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M5 12h14"></path>
-        <path d="M12 5l7 7-7 7"></path>
-      </svg>
-    </div>
-
-    <div class="shot card-catalog">
-      <img src="assets/catalog_card.png" alt="">
-    </div>
-    <div class="shot card-settings">
-      <img src="assets/settings_panel.png" alt="">
-    </div>
-    <div class="shot card-wizard">
-      <img src="assets/wizard_confirm.png" alt="">
-    </div>
+  <div class="shot-caption cap-bottom-left">
+    <span class="cap-eyebrow">02<span class="cap-tick"></span></span>
+    <span class="cap-title">Extension prompt</span>
+    <span class="cap-sub">One-click browser setup<br>for Firefox &amp; Chromium</span>
   </div>
 </body>
 </html>
